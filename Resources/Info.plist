@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Snaplet</string>
+    <key>CFBundleDisplayName</key><string>Snaplet</string>
+    <key>CFBundleExecutable</key><string>Snaplet</string>
+    <key>CFBundleIconFile</key><string>Snaplet.icns</string>
+    <key>CFBundleIdentifier</key><string>local.sndav.Snaplet</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>local.sndav.Snaplet.capture</string>
+            <key>CFBundleURLSchemes</key><array><string>snaplet</string></array>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+        </dict>
+    </array>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.1.2</string>
+    <key>CFBundleVersion</key><string>3</string>
+    <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+    <key>CFBundleLocalizations</key><array><string>zh-Hans</string><string>en</string></array>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSScreenCaptureUsageDescription</key><string>仅在你启动截图或扫码时读取屏幕，在本机完成编辑与识别。</string>
+</dict>
+</plist>

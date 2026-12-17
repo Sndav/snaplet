@@ -1,0 +1,560 @@
+import AppKit
+import ImageIO
+import UniformTypeIdentifiers
+import zlib
+
+enum PictureError: LocalizedError {
+    case tooLarge
+    case unreadable
+    case invalidCrop
+    case allocation
+    case encoding
+    case clipboard
+
+    var errorDescription: String? {
+        switch self {
+        case .tooLarge: return L10n.Errors.imageTooLarge
+        case .unreadable: return L10n.Errors.imageUnreadable
+        case .invalidCrop: return L10n.Errors.invalidCrop
+        case .allocation: return L10n.Errors.allocationFailed
+        case .encoding: return L10n.Errors.encodingFailed
+        case .clipboard: return L10n.Errors.clipboardFailed
+        }
+    }
+}
+
+private struct RawSendablePtr: @unchecked Sendable {
+    let ptr: UnsafePointer<UInt8>
+}
+
+private struct MutableSendablePtr: @unchecked Sendable {
+    let ptr: UnsafeMutablePointer<UInt8>
+}
+
+private final class ParallelPNGStrip: @unchecked Sendable {
+    var compressed: UnsafeMutablePointer<UInt8>?
+    var compressedCount: Int = 0
+    var rawCount: Int = 0
+    var adler: uLong = 1
+    var crc: uLong = 0
+    var failed: Bool = false
+
+    deinit {
+        compressed?.deallocate()
+    }
+}
+
+extension CGImage {
+    var pixelBounds: CGRect { CGRect(x: 0, y: 0, width: width, height: height) }
+
+    static func validate(width: Int, height: Int) throws {
+        guard width > 0, height > 0 else { throw PictureError.unreadable }
+        guard width <= 16_384, height <= 16_384, width * height <= 40_000_000 else {
+            throw PictureError.tooLarge
+        }
+    }
+
+    static func decode(_ source: CGImageSource?) throws -> CGImage {
+        guard let source, CGImageSourceGetCount(source) > 0,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int else {
+            throw PictureError.unreadable
+        }
+        try validate(width: width, height: height)
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(width, height),
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        let orientation = (properties[kCGImagePropertyOrientation] as? Int) ?? 1
+        let decoded: CGImage?
+        if orientation == 1 {
+            let fullSize = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+            decoded = CGImageSourceCreateImageAtIndex(source, 0, fullSize)
+        } else {
+            decoded = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        }
+        guard let image = decoded, CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else {
+            throw PictureError.unreadable
+        }
+        try validate(width: image.width, height: image.height)
+        return image
+    }
+
+    /// Parallel multi-core lossless PNG encoder (pigz-style independent Z_SYNC_FLUSH
+    /// deflate strips + O(1) adler32_combine / crc32_combine). Falls back to ImageIO
+    /// for non-standard pixel formats.
+    func png() throws -> Data {
+        if let fast = fastParallelOpaquePNG() {
+            return fast
+        }
+        let data = NSMutableData()
+        guard let target = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
+            throw PictureError.encoding
+        }
+        CGImageDestinationAddImage(target, self, nil)
+        guard CGImageDestinationFinalize(target) else { throw PictureError.encoding }
+        return data as Data
+    }
+
+    private func fastParallelOpaquePNG() -> Data? {
+        guard bitsPerComponent == 8, bitsPerPixel == 32,
+              alphaInfo == .noneSkipFirst,
+              byteOrderInfo == .order32Little,
+              width > 0, height > 0,
+              let providerData = dataProvider?.data else {
+            return nil
+        }
+        let w = width
+        let h = height
+        let srcStride = bytesPerRow
+        guard CFDataGetLength(providerData) >= srcStride * h,
+              let srcBase = CFDataGetBytePtr(providerData) else {
+            return nil
+        }
+
+        let rowBytes = 1 + w * 3
+        let cores = max(1, min(ProcessInfo.processInfo.activeProcessorCount, 8))
+        let stripCount = (w * h >= 65_536) ? min(cores, h) : 1
+        let rowsPerStrip = (h + stripCount - 1) / stripCount
+        let strips = (0..<stripCount).map { _ in ParallelPNGStrip() }
+        let srcRef = RawSendablePtr(ptr: srcBase)
+
+        let processStrip: @Sendable (Int) -> Void = { index in
+            let startRow = index * rowsPerStrip
+            let endRow = min(h, startRow + rowsPerStrip)
+            let strip = strips[index]
+            guard startRow < endRow else { return }
+
+            let stripRows = endRow - startRow
+            let rawCount = stripRows * rowBytes
+            strip.rawCount = rawCount
+
+            let rawBuf = UnsafeMutablePointer<UInt8>.allocate(capacity: rawCount)
+            defer { rawBuf.deallocate() }
+
+            // Pack native BGRx (4B) -> PNG filter-0 RGB (3B)
+            for localY in 0..<stripRows {
+                let sRow = srcRef.ptr.advanced(by: (startRow + localY) * srcStride)
+                let dRow = rawBuf.advanced(by: localY * rowBytes)
+                dRow[0] = 0
+                var dst = dRow.advanced(by: 1)
+                var src = sRow
+                for _ in 0..<w {
+                    dst[0] = src[2]
+                    dst[1] = src[1]
+                    dst[2] = src[0]
+                    src = src.advanced(by: 4)
+                    dst = dst.advanced(by: 3)
+                }
+            }
+
+            strip.adler = adler32(1, rawBuf, uInt(rawCount))
+
+            // Raw deflate (windowBits = -15) at Z_BEST_SPEED (level 1)
+            var stream = z_stream()
+            let initStatus = deflateInit2_(
+                &stream,
+                Z_BEST_SPEED,
+                Z_DEFLATED,
+                -15,
+                8,
+                Z_DEFAULT_STRATEGY,
+                ZLIB_VERSION,
+                Int32(MemoryLayout<z_stream>.size)
+            )
+            guard initStatus == Z_OK else {
+                strip.failed = true
+                return
+            }
+            defer { deflateEnd(&stream) }
+
+            let bound = Int(deflateBound(&stream, uLong(rawCount))) + 64
+            let outBuf = UnsafeMutablePointer<UInt8>.allocate(capacity: bound)
+            stream.next_in = rawBuf
+            stream.avail_in = uInt(rawCount)
+            stream.next_out = outBuf
+            stream.avail_out = uInt(bound)
+
+            let flushMode = (index == stripCount - 1) ? Z_FINISH : Z_SYNC_FLUSH
+            let status = deflate(&stream, flushMode)
+            let expected = (flushMode == Z_FINISH) ? Z_STREAM_END : Z_OK
+            guard status == expected else {
+                outBuf.deallocate()
+                strip.failed = true
+                return
+            }
+
+            let outCount = Int(stream.total_out)
+            strip.compressed = outBuf
+            strip.compressedCount = outCount
+            strip.crc = crc32(0, outBuf, uInt(outCount))
+        }
+
+        if stripCount > 1 {
+            DispatchQueue.concurrentPerform(iterations: stripCount, execute: processStrip)
+        } else {
+            processStrip(0)
+        }
+
+        var totalDeflated = 0
+        var combinedAdler = adler32(0, nil, 0)
+        let idatType: [UInt8] = [0x49, 0x44, 0x41, 0x54]
+        let zlibHeader: [UInt8] = [0x78, 0x01]
+        var idatCRC = crc32(0, idatType, 4)
+        idatCRC = crc32(idatCRC, zlibHeader, 2)
+
+        for strip in strips {
+            if strip.failed { return nil }
+            guard strip.rawCount > 0 else { continue }
+            totalDeflated += strip.compressedCount
+            combinedAdler = adler32_combine(combinedAdler, strip.adler, strip.rawCount)
+            idatCRC = crc32_combine(idatCRC, strip.crc, strip.compressedCount)
+        }
+
+        var adlerBE = UInt32(truncatingIfNeeded: combinedAdler).bigEndian
+        let adlerBytes = withUnsafeBytes(of: &adlerBE) { Array($0) }
+        idatCRC = crc32(idatCRC, adlerBytes, 4)
+
+        let zlibCount = 2 + totalDeflated + 4
+        var output = Data()
+        output.reserveCapacity(8 + 25 + 13 + (12 + zlibCount) + 12)
+
+        // PNG Signature
+        output.append(contentsOf: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+
+        // IHDR
+        var ihdr = [UInt8](repeating: 0, count: 13)
+        Self.writeBE32(UInt32(w), to: &ihdr, at: 0)
+        Self.writeBE32(UInt32(h), to: &ihdr, at: 4)
+        ihdr[8] = 8
+        ihdr[9] = 2
+        Self.appendChunk(type: (0x49, 0x48, 0x44, 0x52), body: ihdr, to: &output)
+
+        // sRGB chunk
+        Self.appendChunk(type: (0x73, 0x52, 0x47, 0x42), body: [0], to: &output)
+
+        // IDAT
+        Self.appendBE32(UInt32(zlibCount), to: &output)
+        output.append(contentsOf: idatType)
+        output.append(contentsOf: zlibHeader)
+        for strip in strips where strip.compressedCount > 0 {
+            if let ptr = strip.compressed {
+                output.append(ptr, count: strip.compressedCount)
+            }
+        }
+        output.append(contentsOf: adlerBytes)
+        Self.appendBE32(UInt32(truncatingIfNeeded: idatCRC), to: &output)
+
+        // IEND
+        Self.appendChunk(type: (0x49, 0x45, 0x4E, 0x44), body: [], to: &output)
+        return output
+    }
+
+    private static func writeBE32(_ value: UInt32, to buffer: inout [UInt8], at offset: Int) {
+        buffer[offset] = UInt8((value >> 24) & 0xFF)
+        buffer[offset + 1] = UInt8((value >> 16) & 0xFF)
+        buffer[offset + 2] = UInt8((value >> 8) & 0xFF)
+        buffer[offset + 3] = UInt8(value & 0xFF)
+    }
+
+    private static func appendBE32(_ value: UInt32, to data: inout Data) {
+        var be = value.bigEndian
+        withUnsafeBytes(of: &be) { data.append(contentsOf: $0) }
+    }
+
+    private static func appendChunk(type: (UInt8, UInt8, UInt8, UInt8), body: [UInt8], to data: inout Data) {
+        appendBE32(UInt32(body.count), to: &data)
+        let typeBytes: [UInt8] = [type.0, type.1, type.2, type.3]
+        data.append(contentsOf: typeBytes)
+        if !body.isEmpty { data.append(contentsOf: body) }
+        var crc = crc32(0, typeBytes, 4)
+        if !body.isEmpty {
+            body.withUnsafeBufferPointer { ptr in
+                crc = crc32(crc, ptr.baseAddress, uInt(ptr.count))
+            }
+        }
+        appendBE32(UInt32(truncatingIfNeeded: crc), to: &data)
+    }
+}
+
+final class Renderer {
+    private static let sRGBSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+    let image: CGImage
+
+    init(_ image: CGImage) {
+        self.image = image
+    }
+
+    static func bitmap(width: Int, height: Int) throws -> CGContext {
+        try CGImage.validate(width: width, height: height)
+        let bytesPerRow = ((width * 4) + 63) & ~63
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: bytesPerRow, space: sRGBSpace,
+                                      bitmapInfo: bitmapInfo) else {
+            throw PictureError.allocation
+        }
+        return context
+    }
+
+    /// Always allocate independent pixels for output, even when the crop has no marks.
+    /// Uses direct parallel `memcpy` when source matches native 32-bit BGRx sRGB format.
+    func flatten(_ rect: CGRect, marks: [Mark]) throws -> CGImage {
+        let crop = rect.integral
+        guard !crop.isEmpty, image.pixelBounds.contains(crop) else { throw PictureError.invalidCrop }
+        let width = Int(crop.width)
+        let height = Int(crop.height)
+        let context = try Self.bitmap(width: width, height: height)
+
+        if !copyNativePixels(crop: crop, into: context) {
+            context.saveGState()
+            context.translateBy(x: -crop.minX, y: crop.maxY)
+            context.scaleBy(x: 1, y: -1)
+            drawRegion(crop, in: context)
+            context.restoreGState()
+        }
+
+        if !marks.isEmpty {
+            context.translateBy(x: -crop.minX, y: crop.maxY)
+            context.scaleBy(x: 1, y: -1)
+            let needsText = marks.contains { $0.tool == .text }
+            if needsText {
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+            }
+            defer {
+                if needsText { NSGraphicsContext.restoreGraphicsState() }
+            }
+            draw(marks, in: context)
+        }
+
+        guard let result = context.makeImage() else { throw PictureError.allocation }
+        return result
+    }
+
+    private func copyNativePixels(crop: CGRect, into context: CGContext) -> Bool {
+        guard image.bitsPerComponent == 8, image.bitsPerPixel == 32,
+              image.byteOrderInfo == .order32Little,
+              image.alphaInfo == .noneSkipFirst || image.alphaInfo == .premultipliedFirst,
+              image.colorSpace?.name == CGColorSpace.sRGB,
+              let dstRaw = context.data,
+              let providerData = image.dataProvider?.data,
+              let srcBase = CFDataGetBytePtr(providerData) else {
+            return false
+        }
+        let x0 = Int(crop.minX)
+        let y0 = Int(crop.minY)
+        let w = Int(crop.width)
+        let h = Int(crop.height)
+        let srcStride = image.bytesPerRow
+        let dstStride = context.bytesPerRow
+        guard CFDataGetLength(providerData) >= (y0 + h) * srcStride else { return false }
+
+        let copyBytes = w * 4
+        let srcOffset = x0 * 4
+        let dstBase = dstRaw.assumingMemoryBound(to: UInt8.self)
+
+        let srcRef = RawSendablePtr(ptr: srcBase)
+        let dstRef = MutableSendablePtr(ptr: dstBase)
+        if x0 == 0 && w == image.width && srcStride == dstStride {
+            let totalBytes = h * dstStride
+            if totalBytes >= 1_048_576 {
+                let strips = min(4, h)
+                let rowsPerStrip = (h + strips - 1) / strips
+                DispatchQueue.concurrentPerform(iterations: strips) { strip in
+                    let start = strip * rowsPerStrip
+                    let count = min(h, start + rowsPerStrip) - start
+                    if count > 0 {
+                        memcpy(dstRef.ptr.advanced(by: start * dstStride),
+                               srcRef.ptr.advanced(by: (y0 + start) * srcStride),
+                               count * dstStride)
+                    }
+                }
+            } else {
+                memcpy(dstBase, srcBase.advanced(by: y0 * srcStride), totalBytes)
+            }
+            return true
+        }
+        if w * h >= 262_144 {
+            let stripCount = min(4, h)
+            let rowsPerStrip = (h + stripCount - 1) / stripCount
+            DispatchQueue.concurrentPerform(iterations: stripCount) { strip in
+                let start = strip * rowsPerStrip
+                let end = min(h, start + rowsPerStrip)
+                for y in start..<end {
+                    memcpy(dstRef.ptr.advanced(by: y * dstStride),
+                           srcRef.ptr.advanced(by: (y0 + y) * srcStride + srcOffset),
+                           copyBytes)
+                }
+            }
+        } else {
+            for y in 0..<h {
+                memcpy(dstBase.advanced(by: y * dstStride),
+                       srcBase.advanced(by: (y0 + y) * srcStride + srcOffset),
+                       copyBytes)
+            }
+        }
+        return true
+    }
+
+    /// Draws only the clipped dirty sub-region of the base image using zero-copy `CGImage.cropping`.
+    func drawBase(in context: CGContext) {
+        let full = image.pixelBounds
+        let dirty = context.boundingBoxOfClipPath.integral.intersection(full)
+        guard !dirty.isEmpty else { return }
+        drawRegion(dirty, in: context)
+    }
+
+    private func drawRegion(_ region: CGRect, in context: CGContext) {
+        let full = image.pixelBounds
+        if region == full {
+            drawImage(image, in: context, bounds: full)
+        } else if let cropped = image.cropping(to: region) {
+            drawImage(cropped, in: context, bounds: region)
+        } else {
+            drawImage(image, in: context, bounds: full)
+        }
+    }
+
+    private func drawImage(_ source: CGImage, in context: CGContext, bounds: CGRect) {
+        context.saveGState()
+        context.translateBy(x: bounds.minX, y: bounds.maxY)
+        context.scaleBy(x: 1, y: -1)
+        context.draw(source, in: CGRect(origin: .zero, size: bounds.size))
+        context.restoreGState()
+    }
+
+    /// Generates a pixelated mosaic texture ONLY for the block-aligned local region of a mark.
+    private func localMosaic(for area: CGRect, block: Int) -> (CGImage, CGRect)? {
+        let full = image.pixelBounds
+        let b = CGFloat(block)
+        let minX = floor(area.minX / b) * b
+        let minY = floor(area.minY / b) * b
+        let maxX = min(full.maxX, ceil(area.maxX / b) * b)
+        let maxY = min(full.maxY, ceil(area.maxY / b) * b)
+        let aligned = CGRect(x: max(0, minX), y: max(0, minY),
+                             width: max(1, maxX - max(0, minX)),
+                             height: max(1, maxY - max(0, minY))).integral.intersection(full)
+        guard !aligned.isEmpty, let slice = image.cropping(to: aligned) else { return nil }
+        let cols = max(1, Int(ceil(aligned.width / b)))
+        let rows = max(1, Int(ceil(aligned.height / b)))
+        do {
+            let context = try Self.bitmap(width: cols, height: rows)
+            context.interpolationQuality = .high
+            context.draw(slice, in: CGRect(x: 0, y: 0, width: cols, height: rows))
+            guard let texture = context.makeImage() else { return nil }
+            let drawRect = CGRect(x: aligned.minX, y: aligned.minY,
+                                  width: CGFloat(cols) * b, height: CGFloat(rows) * b)
+            return (texture, drawRect)
+        } catch {
+            return nil
+        }
+    }
+
+    /// Shared tapered vector arrow geometry used by both GPU live preview and final bitmap export.
+    static func arrowPath(from start: CGPoint, to end: CGPoint, width: CGFloat) -> CGPath? {
+        let dx = end.x - start.x
+        let dy = end.y - start.y
+        let dist = hypot(dx, dy)
+        guard dist > 1 else { return nil }
+        let angle = atan2(dy, dx)
+        let headLength = min(dist * 0.55, max(19, width * 5.0))
+        let headWidth = headLength * 0.64
+        let shaftEndDist = max(0, dist - headLength * 0.72)
+        let shaftEnd = CGPoint(x: start.x + cos(angle) * shaftEndDist,
+                               y: start.y + sin(angle) * shaftEndDist)
+        let nx = -sin(angle)
+        let ny = cos(angle)
+        let tailHalf = max(1, width * 0.34)
+        let neckHalf = max(1.5, width * 0.58)
+        let headBase = CGPoint(x: end.x - cos(angle) * headLength,
+                               y: end.y - sin(angle) * headLength)
+        let leftWing = CGPoint(x: headBase.x + nx * (headWidth / 2),
+                               y: headBase.y + ny * (headWidth / 2))
+        let rightWing = CGPoint(x: headBase.x - nx * (headWidth / 2),
+                                y: headBase.y - ny * (headWidth / 2))
+
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: start.x + nx * tailHalf, y: start.y + ny * tailHalf))
+        path.addLine(to: CGPoint(x: shaftEnd.x + nx * neckHalf, y: shaftEnd.y + ny * neckHalf))
+        path.addLine(to: leftWing)
+        path.addLine(to: end)
+        path.addLine(to: rightWing)
+        path.addLine(to: CGPoint(x: shaftEnd.x - nx * neckHalf, y: shaftEnd.y - ny * neckHalf))
+        path.addLine(to: CGPoint(x: start.x - nx * tailHalf, y: start.y - ny * tailHalf))
+        path.closeSubpath()
+        return path
+    }
+
+    func draw(_ marks: [Mark], in context: CGContext) {
+        let dirty = context.boundingBoxOfClipPath
+        for mark in marks where mark.tool != .mask && mark.paintBounds.intersects(dirty) {
+            drawMark(mark, in: context)
+        }
+        context.saveGState()
+        context.setShouldAntialias(false)
+        context.setFillColor(NSColor.ink.cgColor)
+        for mark in marks where mark.tool == .mask && mark.box.intersects(dirty) {
+            context.fill(mark.box.integral)
+        }
+        context.restoreGState()
+    }
+
+    private func drawMark(_ mark: Mark, in context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        let style = mark.style
+        let color = NSColor(rgb: style.color).cgColor
+        context.setStrokeColor(color)
+        context.setFillColor(color)
+        context.setLineWidth(style.width)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        switch mark.tool {
+        case .rectangle, .ellipse:
+            if mark.tool == .ellipse {
+                context.addEllipse(in: mark.box)
+            } else if !style.filled && min(mark.box.width, mark.box.height) >= 16 {
+                let radius = min(max(3, style.width * 0.9), min(mark.box.width, mark.box.height) * 0.16)
+                context.addPath(CGPath(roundedRect: mark.box, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            } else {
+                context.addRect(mark.box)
+            }
+            context.drawPath(using: style.filled ? .fillStroke : .stroke)
+        case .arrow:
+            if let path = Self.arrowPath(from: mark.start, to: mark.end, width: style.width) {
+                context.addPath(path)
+                context.fillPath()
+            }
+        case .pen:
+            if let path = mark.path {
+                context.addPath(path)
+                context.strokePath()
+            }
+        case .text:
+            (mark.text as NSString).draw(at: mark.start, withAttributes: style.textAttributes)
+        case .mosaic:
+            if let path = mark.path {
+                context.setLineWidth(style.brushWidth)
+                context.addPath(path)
+                context.replacePathWithStrokedPath()
+                context.clip()
+            } else {
+                context.clip(to: mark.box.integral)
+            }
+            let block = max(4, Int(style.pixelSize))
+            if let (texture, drawRect) = localMosaic(for: mark.paintBounds, block: block) {
+                context.interpolationQuality = .none
+                drawImage(texture, in: context, bounds: drawRect)
+            } else {
+                context.setFillColor(NSColor.ink.cgColor)
+                context.fill(mark.paintBounds)
+            }
+        case .mask:
+            break
+        }
+    }
+}
