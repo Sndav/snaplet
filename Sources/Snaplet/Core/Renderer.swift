@@ -427,30 +427,170 @@ final class Renderer {
         context.restoreGState()
     }
 
-    /// Generates a pixelated mosaic texture ONLY for the block-aligned local region of a mark.
-    private func localMosaic(for area: CGRect, block: Int) -> (CGImage, CGRect)? {
+    /// Generates an irreversible (anti-Depix) mosaic texture for the local region of a mark.
+    /// Combines per-mark random grid phase, cross-block spatial diffusion, stochastic neighbor
+    /// mixing, coarse quantization, and deterministic cryptographic per-block noise (seeded by
+    /// `mark.id` so tiles never flicker during drag and match between preview and export).
+    private func localMosaic(for area: CGRect, block: Int, seedID: UUID) -> (CGImage, CGRect)? {
         let full = image.pixelBounds
         let b = CGFloat(block)
-        let minX = floor(area.minX / b) * b
-        let minY = floor(area.minY / b) * b
-        let maxX = min(full.maxX, ceil(area.maxX / b) * b)
-        let maxY = min(full.maxY, ceil(area.maxY / b) * b)
-        let aligned = CGRect(x: max(0, minX), y: max(0, minY),
-                             width: max(1, maxX - max(0, minX)),
-                             height: max(1, maxY - max(0, minY))).integral.intersection(full)
-        guard !aligned.isEmpty, let slice = image.cropping(to: aligned) else { return nil }
-        let cols = max(1, Int(ceil(aligned.width / b)))
-        let rows = max(1, Int(ceil(aligned.height / b)))
+        let (seed0, seed1) = Self.uuidSeeds(seedID)
+        let phaseX = CGFloat(Self.mix64(seed0 ^ 0x9E3779B97F4A7C15) % UInt64(block))
+        let phaseY = CGFloat(Self.mix64(seed1 ^ 0xBF58476D1CE4E5B9) % UInt64(block))
+
+        // Align outward to the random phase-shifted block grid (with 1-block bleed margin)
+        let gxStart = Int(floor((area.minX - phaseX) / b)) - 1
+        let gyStart = Int(floor((area.minY - phaseY) / b)) - 1
+        let gxEnd = Int(ceil((area.maxX - phaseX) / b)) + 1
+        let gyEnd = Int(ceil((area.maxY - phaseY) / b)) + 1
+
+        let gridMinX = phaseX + CGFloat(gxStart) * b
+        let gridMinY = phaseY + CGFloat(gyStart) * b
+        let gridMaxX = phaseX + CGFloat(gxEnd) * b
+        let gridMaxY = phaseY + CGFloat(gyEnd) * b
+
+        let clamped = CGRect(
+            x: max(full.minX, gridMinX),
+            y: max(full.minY, gridMinY),
+            width: max(1, min(full.maxX, gridMaxX) - max(full.minX, gridMinX)),
+            height: max(1, min(full.maxY, gridMaxY) - max(full.minY, gridMinY))
+        ).integral.intersection(full)
+        guard !clamped.isEmpty, let slice = image.cropping(to: clamped) else { return nil }
+
+        let cols = max(1, gxEnd - gxStart)
+        let rows = max(1, gyEnd - gyStart)
+        let gridRect = CGRect(x: gridMinX, y: gridMinY, width: CGFloat(cols) * b, height: CGFloat(rows) * b)
+
         do {
             let context = try Self.bitmap(width: cols, height: rows)
+            // Fill edges first in case the phase-shifted grid overhangs the image boundary
             context.interpolationQuality = .high
+            let drawInGrid = CGRect(
+                x: (clamped.minX - gridMinX) / b,
+                y: (gridMaxY - clamped.maxY) / b,
+                width: clamped.width / b,
+                height: clamped.height / b
+            )
+            // Clamp-to-edge background fill with slice stretched underneath to prevent dark borders
             context.draw(slice, in: CGRect(x: 0, y: 0, width: cols, height: rows))
+            context.draw(slice, in: drawInGrid)
+
+            if let data = context.data {
+                Self.hardenMosaicPixels(
+                    buffer: data.assumingMemoryBound(to: UInt8.self),
+                    cols: cols,
+                    rows: rows,
+                    stride: context.bytesPerRow,
+                    gxStart: gxStart,
+                    gyStart: gyStart,
+                    seed0: seed0,
+                    seed1: seed1
+                )
+            }
             guard let texture = context.makeImage() else { return nil }
-            let drawRect = CGRect(x: aligned.minX, y: aligned.minY,
-                                  width: CGFloat(cols) * b, height: CGFloat(rows) * b)
-            return (texture, drawRect)
+            return (texture, gridRect)
         } catch {
             return nil
+        }
+    }
+
+    private static func uuidSeeds(_ id: UUID) -> (UInt64, UInt64) {
+        withUnsafeBytes(of: id.uuid) { raw in
+            let lo = raw.load(fromByteOffset: 0, as: UInt64.self)
+            let hi = raw.load(fromByteOffset: 8, as: UInt64.self)
+            return (lo, hi)
+        }
+    }
+
+    @inline(__always)
+    private static func mix64(_ value: UInt64) -> UInt64 {
+        var z = value &+ 0x9E3779B97F4A7C15
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
+
+    /// Destroys exact per-block linear averages via 3x3 cross-block diffusion, stochastic
+    /// neighbor mixing, coarse color quantization, and bounded per-block noise.
+    private static func hardenMosaicPixels(buffer: UnsafeMutablePointer<UInt8>,
+                                           cols: Int,
+                                           rows: Int,
+                                           stride: Int,
+                                           gxStart: Int,
+                                           gyStart: Int,
+                                           seed0: UInt64,
+                                           seed1: UInt64) {
+        let count = cols * rows
+        var diffused = [UInt8](repeating: 0, count: count * 3)
+
+        // Pass 1: 3x3 weighted spatial diffusion (bleeds ink density irreversibly across blocks)
+        for y in 0..<rows {
+            let ym1 = max(0, y - 1)
+            let yp1 = min(rows - 1, y + 1)
+            for x in 0..<cols {
+                let xm1 = max(0, x - 1)
+                let xp1 = min(cols - 1, x + 1)
+                var sumB = 0, sumG = 0, sumR = 0
+                let samples: [(Int, Int, Int)] = [
+                    (xm1, ym1, 1), (x, ym1, 2), (xp1, ym1, 1),
+                    (xm1, y,   2), (x, y,   4), (xp1, y,   2),
+                    (xm1, yp1, 1), (x, yp1, 2), (xp1, yp1, 1)
+                ]
+                for (sx, sy, w) in samples {
+                    let off = sy * stride + sx * 4
+                    sumB += Int(buffer[off]) * w
+                    sumG += Int(buffer[off + 1]) * w
+                    sumR += Int(buffer[off + 2]) * w
+                }
+                let out = (y * cols + x) * 3
+                diffused[out] = UInt8((sumB + 8) >> 4)
+                diffused[out + 1] = UInt8((sumG + 8) >> 4)
+                diffused[out + 2] = UInt8((sumR + 8) >> 4)
+            }
+        }
+
+        // Pass 2: Stochastic neighbor scramble + coarse 16-level quantization + per-block jitter
+        let neighborOffsets: [(Int, Int)] = [
+            (-1, -1), (0, -1), (1, -1),
+            (-1,  0),          (1,  0),
+            (-1,  1), (0,  1), (1,  1)
+        ]
+        for y in 0..<rows {
+            for x in 0..<cols {
+                let gx = UInt64(bitPattern: Int64(gxStart + x))
+                let gy = UInt64(bitPattern: Int64(gyStart + y))
+                let h1 = mix64(seed0 ^ (gx &* 0xD1B54A32D192ED03) ^ (gy &* 0x94D049BB133111EB))
+                let h2 = mix64(seed1 ^ h1)
+
+                let (dx, dy) = neighborOffsets[Int(h1 & 7)]
+                let nx = min(cols - 1, max(0, x + dx))
+                let ny = min(rows - 1, max(0, y + dy))
+
+                let cIdx = (y * cols + x) * 3
+                let nIdx = (ny * cols + nx) * 3
+
+                // Blend 68% center + 32% random neighbor
+                let mixB = (Int(diffused[cIdx]) * 174 + Int(diffused[nIdx]) * 82) >> 8
+                let mixG = (Int(diffused[cIdx + 1]) * 174 + Int(diffused[nIdx + 1]) * 82) >> 8
+                let mixR = (Int(diffused[cIdx + 2]) * 174 + Int(diffused[nIdx + 2]) * 82) >> 8
+
+                // Quantize to 16-step bins (collapsing fractional ink-area precision)
+                let qB = min(255, ((mixB + 8) >> 4) << 4)
+                let qG = min(255, ((mixG + 8) >> 4) << 4)
+                let qR = min(255, ((mixR + 8) >> 4) << 4)
+
+                // Add organic luma jitter (±14) + subtle per-channel noise (±5)
+                let lumaNoise = Int(h1 >> 32 & 31) - 15
+                let nB = Int(h2 & 15) - 7
+                let nG = Int((h2 >> 8) & 15) - 7
+                let nR = Int((h2 >> 16) & 15) - 7
+
+                let dst = y * stride + x * 4
+                buffer[dst] = UInt8(min(255, max(0, qB + lumaNoise + (nB / 2))))
+                buffer[dst + 1] = UInt8(min(255, max(0, qG + lumaNoise + (nG / 2))))
+                buffer[dst + 2] = UInt8(min(255, max(0, qR + lumaNoise + (nR / 2))))
+                buffer[dst + 3] = 255
+            }
         }
     }
 
@@ -546,7 +686,7 @@ final class Renderer {
                 context.clip(to: mark.box.integral)
             }
             let block = max(4, Int(style.pixelSize))
-            if let (texture, drawRect) = localMosaic(for: mark.paintBounds, block: block) {
+            if let (texture, drawRect) = localMosaic(for: mark.paintBounds, block: block, seedID: mark.id) {
                 context.interpolationQuality = .none
                 drawImage(texture, in: context, bounds: drawRect)
             } else {

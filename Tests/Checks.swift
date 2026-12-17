@@ -162,6 +162,21 @@ func checkRecognition() throws {
                "Email OCR / alignment: \(matches)")
     let masked = try Renderer(sample).flatten(sample.pixelBounds, marks: matches.map(Mark.mask))
     try writeImage(masked, "Masked")
+    // Verify anti-Depix mosaic: deterministic per mark ID, distinct across marks, and unreadable by OCR
+    var mStyle = Style()
+    mStyle.pixelSize = 24
+    var m1 = Mark(.mosaic, mStyle, at: CGPoint(x: 336, y: 332))
+    m1.extend(to: CGPoint(x: 760, y: 392))
+    var m2 = Mark(.mosaic, mStyle, at: CGPoint(x: 336, y: 332))
+    m2.extend(to: CGPoint(x: 760, y: 392))
+    let mosaic1A = try Renderer(sample).flatten(sample.pixelBounds, marks: [m1])
+    let mosaic1B = try Renderer(sample).flatten(sample.pixelBounds, marks: [m1])
+    let mosaic2 = try Renderer(sample).flatten(sample.pixelBounds, marks: [m2])
+    try expect(try mosaic1A.png() == mosaic1B.png(), "Same mosaic mark must render deterministically")
+    try expect(try mosaic1A.png() != mosaic2.png(), "Distinct mosaic marks must use distinct phase & noise")
+    let mosaicText = try Recognition.text(in: mosaic1A, options: TextOptions())
+    try expect(!mosaicText.contains("snaplet") && !mosaicText.contains("@example"),
+               "Anti-Depix mosaic must prevent email OCR recovery")
     let extracted = try Recognition.text(in: sample, options: TextOptions())
     try expect(extracted.contains("@example.com") && extracted.contains("\n"), "OCR preview text")
     let flatText = TextOptions(language: .simplified, correctWords: false, keepLines: false)
