@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="title">
+  <title id="title">Snaplet — smiling capture frame</title>
+  <defs>
+    <linearGradient id="blue" x2=".37" y2="1">
+      <stop stop-color="#53E4F7"/>
+      <stop offset=".48" stop-color="#168BFF"/>
+      <stop offset="1" stop-color="#3048E7"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".65"/>
+      <stop offset=".55" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#1529AA" stop-opacity=".55"/>
+    </linearGradient>
+    <linearGradient id="gold" x1=".2" y1=".1" x2=".6" y2="1">
+      <stop stop-color="#FFF68E"/>
+      <stop offset=".58" stop-color="#FFD34D"/>
+      <stop offset="1" stop-color="#FFA923"/>
+    </linearGradient>
+    <filter id="shadow" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="16"/>
+    </filter>
+    <path id="tile" d="M512 100H396C289 100 236 100 182 140Q100 200 100 340V684Q100 824 182 884C236 924 289 924 396 924H628C735 924 788 924 842 884Q924 824 924 684V340Q924 200 842 140C788 100 735 100 628 100Z"/>
+    <g id="face" fill="none" stroke-width="61" stroke-linecap="round">
+      <path d="M374 277H333Q277 277 277 333V374 M650 277H691Q747 277 747 333V374 M277 650V691Q277 747 333 747H374"/>
+      <path d="M426 431V486 M598 431V486" stroke-width="56"/>
+      <path d="M420 578Q496 660 578 581" stroke-width="47"/>
+    </g>
+    <path id="pointer" d="M660 571Q626 557 636 594L695 811Q705 847 726 816L763 761L823 827Q838 843 854 829L883 803Q899 788 884 772L823 706L882 674Q916 656 880 642Z"/>
+  </defs>
+  <use href="#tile" y="18" fill="#102460" opacity=".26" filter="url(#shadow)"/>
+  <use href="#tile" fill="url(#blue)" stroke="url(#edge)" stroke-width="7" paint-order="stroke"/>
+  <use href="#face" stroke="#163DB7" opacity=".42" y="12" filter="url(#shadow)"/>
+  <use href="#face" stroke="#fff"/>
+  <use href="#pointer" fill="#122181" opacity=".6" y="16" filter="url(#shadow)"/>
+  <use href="#pointer" fill="url(#gold)" stroke="#FFF3AD" stroke-width="5" stroke-linejoin="round"/>
+</svg>

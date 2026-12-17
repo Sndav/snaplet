@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1480" height="900" font-family="Helvetica Neue, Heiti SC" fill="#192538" font-size="20">
+<defs>
+  <linearGradient id="desk" x2=".8" y2="1"><stop stop-color="#443375"/><stop offset=".55" stop-color="#536CB5"/><stop offset="1" stop-color="#72C0CE"/></linearGradient>
+  <pattern id="pixels" width="53" height="24" patternUnits="userSpaceOnUse">
+    <rect width="53" height="24" fill="#D7DEE7"/>
+    <path fill="#9DA8B6" d="M0 0h12v12H0zM24 12h13v12H24z"/>
+    <path fill="#BBC3CE" d="M12 12h12v12H12zM37 0h16v12H37z"/>
+    <path fill="#EEF2FA" d="M24 0h13v12H24z"/>
+  </pattern>
+  <g id="receipt">
+    <rect width="670" height="330" fill="white"/>
+    <text x="36" y="57" font-size="27" font-weight="bold">订单详情</text>
+    <rect x="538" y="26" width="96" height="40" rx="20" fill="#DEFAEF"/>
+    <text x="556" y="53" fill="#14765A">已支付</text>
+    <path stroke="#E4E9F0" d="M36 88H634M36 229H634"/>
+    <g fill="#667386"><text x="36" y="139">商品名称</text><text x="36" y="194">收件邮箱</text><text x="36" y="289">实付金额</text></g>
+    <text x="183" y="139">桌面支架 × 1</text>
+    <rect x="181" y="169" width="254" height="32" fill="url(#pixels)"/>
+    <text x="182" y="292" font-weight="bold" font-size="32">¥ 129.00</text>
+    <g fill="none" stroke="#ED4345" stroke-width="4.5"><rect x="161" y="249" width="181" height="59" rx="6"/><path d="M462 264L365 278"/></g>
+    <path d="M354 280l29 -15 -6 11 9 8Z" fill="#ED4345"/>
+    <text x="477" y="273" fill="#DB3438" font-weight="bold">核对金额</text>
+  </g>
+  <rect id="handle" width="10" height="10" x="-5" y="-5" fill="white" stroke="#2877FF" stroke-width="2"/>
+  <g id="pin" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M-8 -12H8L6 -9V-2L11 4H-11L-6 -2V-9Z M0 4V14"/>
+  </g>
+</defs>
+<rect width="1480" height="900" fill="#F3F5F9"/>
+<text x="52" y="68" font-size="36" font-weight="bold">Snaplet</text>
+<text x="1425" y="65" text-anchor="end" fill="#596579">截图与贴图  /  交互设计稿</text>
+<rect x="48" y="110" width="832" height="666" rx="24" fill="#28324A"/>
+<rect x="908" y="110" width="524" height="666" rx="24" fill="url(#desk)"/>
+<path d="M908 512Q1150 260 1432 310V570Q1180 460 908 730Z" fill="#A0B5FF" opacity=".22"/>
+<g fill="white" font-size="24" font-weight="bold">
+  <text x="86" y="165">01　选区内编辑</text>
+  <text x="946" y="165">02　贴到桌面</text>
+</g>
+<rect x="84" y="201" width="760" height="538" rx="14" fill="#687183"/>
+<g fill="#434F62"><circle cx="110" cy="222" r="6"/><circle cx="130" cy="222" r="6"/><circle cx="150" cy="222" r="6"/></g>
+<path stroke="#545E71" stroke-width="12" d="M129 642H670M129 678H410"/>
+<use xlink:href="#receipt" x="129" y="255"/>
+<rect x="129" y="255" width="670" height="330" fill="none" stroke="#2981FF" stroke-width="3"/>
+<g transform="translate(129 255)">
+  <use xlink:href="#handle"/><use xlink:href="#handle" x="335"/><use xlink:href="#handle" x="670"/>
+  <use xlink:href="#handle" y="165"/><use xlink:href="#handle" x="670" y="165"/>
+  <use xlink:href="#handle" y="330"/><use xlink:href="#handle" x="335" y="330"/><use xlink:href="#handle" x="670" y="330"/>
+</g>
+<rect x="129" y="212" width="132" height="32" rx="7" fill="#172033"/>
+<text x="143" y="234" font-family="Menlo" fill="white" font-size="16">1340 × 660</text>
+<g transform="translate(129 601)">
+  <rect width="670" height="58" rx="13" fill="#FCFCFE"/>
+  <rect x="255" y="7" width="44" height="44" rx="9" fill="#DCEBFF"/>
+  <path stroke="#CCD3DD" d="M324 12V46M408 12V46M567 12V46"/>
+  <g stroke="#293449" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="19" y="20" width="24" height="18" rx="2"/>
+    <ellipse cx="80" cy="29" rx="13" ry="10"/>
+    <path d="M118 39L140 18M126 18H140V32M166 40L169 32L186 15L192 21L175 38ZM183 19L189 25M219 18H239M229 18V40M223 40H235"/>
+    <path d="M376 40Q382 23 358 24H352L361 16M352 24L361 32"/>
+    <path d="M496 16V35M488 27L496 35L504 27M484 35V42H508V35"/>
+    <path d="M535 21H550V40H531V21ZM537 16H555V34"/>
+    <path d="M585 20L603 38M603 20L585 38"/>
+    <path d="M628 29L636 37L652 19" stroke="#245BE6" stroke-width="3.5"/>
+  </g>
+  <path fill="#245BE6" d="M265 17h8v8h-8zM281 17h8v8h-8zM273 25h8v8h-8zM265 33h8v8h-8zM281 33h8v8h-8z"/>
+  <use xlink:href="#pin" x="443" y="29" color="#26334B" transform="rotate(36 443 29)"/>
+  <rect x="128" y="67" width="297" height="48" rx="11" fill="#FCFCFE"/>
+  <text x="145" y="98" font-size="17">马赛克</text>
+  <g fill="#394963"><circle cx="224" cy="91" r="3"/><circle cx="258" cy="91" r="6"/><circle cx="292" cy="91" r="10" fill="#245BE6"/></g>
+  <text x="326" y="98" font-size="16" fill="#57677E">24 px</text>
+</g>
+<g transform="translate(945 294)">
+  <rect y="12" width="450" height="222" rx="5" fill="#172444" opacity=".25"/>
+  <use xlink:href="#receipt" transform="scale(.672)"/>
+  <rect x="227" y="-54" width="223" height="44" rx="12" fill="#18233B"/>
+  <use xlink:href="#pin" color="#FFD34D" x="252" y="-32" transform="rotate(36 252 -32)"/>
+  <text x="286" y="-25" fill="white" font-size="17">67%</text>
+  <text x="352" y="-28" fill="white" font-size="19">•••</text>
+  <path stroke="white" stroke-width="2" d="M411 -40L427 -24M427 -40L411 -24"/>
+</g>
+<g fill="white">
+  <text x="948" y="610" font-size="24" font-weight="bold">始终置顶</text>
+  <text x="948" y="659">拖动图片移动，滚轮缩放。</text>
+  <text x="948" y="702">移开指针后，工具栏自动隐藏。</text>
+</g>
+<g fill="#53627A" font-size="19">
+  <text x="52" y="839">框选后直接标注，点击图钉即可贴图。按 Enter 复制，Esc 取消。</text>
+  <text x="912" y="839">右键可调透明度、再次标注或保存。</text>
+</g>
+</svg>
