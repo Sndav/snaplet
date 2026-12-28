@@ -49,6 +49,10 @@ struct Shortcut: Equatable {
         20:"3", 21:"4", 22:"6", 23:"5", 25:"9", 26:"7", 28:"8", 29:"0", 31:"O",
         32:"U", 34:"I", 35:"P", 37:"L", 38:"J", 40:"K", 45:"N", 46:"M"
     ]
+    static let functionKeys = [
+        kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6,
+        kVK_F7, kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12
+    ]
     let code: Int
     let modifiers: NSEvent.ModifierFlags
 
@@ -61,8 +65,20 @@ struct Shortcut: Equatable {
         self.init(code: Int(event.keyCode), modifiers: event.modifierFlags)
     }
 
+    private var functionIndex: Int? { Self.functionKeys.firstIndex(of: code) }
+
+    /// Function keys work on their own; letters and numbers would block typing without a modifier.
     var valid: Bool {
-        Self.letters[code] != nil && !modifiers.intersection([.command, .control, .option]).isEmpty
+        functionIndex != nil
+            || Self.letters[code] != nil && !modifiers.intersection([.command, .control, .option]).isEmpty
+    }
+
+    /// The character AppKit expects as a menu item's key equivalent.
+    var menuKey: String? {
+        if let functionIndex {
+            return UnicodeScalar(NSF1FunctionKey + functionIndex).map { String(Character($0)) }
+        }
+        return Self.letters[code]?.lowercased()
     }
 
     var label: String {
@@ -71,7 +87,7 @@ struct Shortcut: Equatable {
         if modifiers.contains(.option) { result += "⌥" }
         if modifiers.contains(.shift) { result += "⇧" }
         if modifiers.contains(.command) { result += "⌘" }
-        return result + (Self.letters[code] ?? "?")
+        return result + (Self.letters[code] ?? functionIndex.map { "F\($0 + 1)" } ?? "?")
     }
 
     var carbonFlags: UInt32 {

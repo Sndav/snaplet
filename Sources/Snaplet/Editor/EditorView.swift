@@ -86,6 +86,7 @@ final class EditorView: NSView, NSTextViewDelegate {
     var onPin: ((CGImage, CGRect) -> Void)?
     var onRecord: ((CGRect) -> Void)?
     var onScroll: ((CGRect) -> Void)?
+    var onLive: ((CGRect, LiveShot) -> Void)?
     var onFinish: ((String) -> Void)?
 
     var canRecord: Bool {
@@ -194,6 +195,7 @@ final class EditorView: NSView, NSTextViewDelegate {
         onPin = nil
         onRecord = nil
         onScroll = nil
+        onLive = nil
         onFinish = nil
     }
 

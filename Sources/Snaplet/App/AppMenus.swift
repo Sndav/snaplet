@@ -90,12 +90,14 @@ extension Application {
             }
             return item
         }
+        func bind(_ item: NSMenuItem, to command: Command) {
+            guard let shortcut = preferences.shortcuts[command], let key = shortcut.menuKey else { return }
+            item.keyEquivalent = key
+            item.keyEquivalentModifierMask = shortcut.modifiers
+        }
         if recorder.state == .recording || recorder.state == .paused {
             let stop = add(L10n.Record.stop, #selector(stopRecordingFromMenu), symbol: "stop.circle.fill")
-            if let shortcut = preferences.shortcuts[.record], let letter = Shortcut.letters[shortcut.code] {
-                stop.keyEquivalent = letter.lowercased()
-                stop.keyEquivalentModifierMask = shortcut.modifiers
-            }
+            bind(stop, to: .record)
             let isPaused = recorder.state == .paused
             _ = add(isPaused ? L10n.Record.resume : L10n.Record.pause,
                     #selector(togglePauseRecordingFromMenu),
@@ -108,15 +110,9 @@ extension Application {
             menu.addItem(.separator())
         } else {
             let capture = add(Command.capture.title, #selector(captureFromMenu), symbol: Command.capture.symbol)
-            if let shortcut = preferences.shortcuts[.capture], let letter = Shortcut.letters[shortcut.code] {
-                capture.keyEquivalent = letter.lowercased()
-                capture.keyEquivalentModifierMask = shortcut.modifiers
-            }
+            bind(capture, to: .capture)
             let record = add(Command.record.title, #selector(recordFromMenu), symbol: Command.record.symbol)
-            if let shortcut = preferences.shortcuts[.record], let letter = Shortcut.letters[shortcut.code] {
-                record.keyEquivalent = letter.lowercased()
-                record.keyEquivalentModifierMask = shortcut.modifiers
-            }
+            bind(record, to: .record)
         }
         _ = add(L10n.App.openImage, #selector(openFile), symbol: "folder", key: "o")
         if !pins.isEmpty {

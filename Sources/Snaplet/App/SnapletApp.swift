@@ -25,6 +25,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     let preferences = Preferences()
     let recorder: RecordingController
     let scroller: ScrollCaptureController
+    let live: LiveCaptureController
     let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     var settingsWindow: NSWindow?
     var keyMonitor: Any?
@@ -39,12 +40,15 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// The app in front before the capture overlay, which gets the keyboard back for scrolling.
     private var previousApp: NSRunningApplication?
 
-    /// No capture, editor, recording or long screenshot is in progress.
-    var isIdle: Bool { editors.isEmpty && capturing == nil && !recorder.isBusy && !scroller.isBusy }
+    /// No capture, editor, recording, long screenshot or Live Photo is in progress.
+    var isIdle: Bool {
+        editors.isEmpty && capturing == nil && !recorder.isBusy && !scroller.isBusy && !live.isBusy
+    }
 
     override init() {
         recorder = RecordingController(preferences: preferences)
         scroller = ScrollCaptureController(preferences: preferences)
+        live = LiveCaptureController(preferences: preferences)
         super.init()
     }
 
@@ -69,6 +73,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         scroller.onNotify = { [weak self] text in self?.notify(text) }
         scroller.onPermissionDenied = { [weak self] in self?.explainPermission() }
         scroller.onComplete = { [weak self] image in self?.editImage(image, isLong: true) }
+        live.onNotify = { [weak self] text in self?.notify(text) }
+        live.onPermissionDenied = { [weak self] in self?.explainPermission() }
         installKeyMonitor()
         didFinishLaunch = true
 
@@ -134,11 +140,14 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         capturing?.cancel()
         recorder.handleScreenParametersChanged()
         scroller.finish()
+        live.cancel()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         recorder.terminateImmediately()
         scroller.cancel()
+        live.cancel()
+        live.closePreview()
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -206,6 +215,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             case .pin: pastePin()
             case .record, .scan, .redact, .ocr: break
             }
+            return
+        }
+        if live.isBusy {
+            if command == .pin { pastePin() }
             return
         }
         if recorder.isRecordingActive {
@@ -281,6 +294,16 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func startScrolling(on screen: NSScreen, localRect: CGRect) {
         endEditing(restore: false)
         scroller.start(on: screen, localRect: localRect)
+        returnToPreviousApp()
+    }
+
+    private func startLive(on screen: NSScreen, localRect: CGRect, shot: LiveShot) {
+        endEditing(restore: false)
+        live.start(on: screen, localRect: localRect, shot: shot)
+        returnToPreviousApp()
+    }
+
+    private func returnToPreviousApp() {
         if let previousApp, previousApp != .current, !previousApp.isTerminated {
             NSApp.yieldActivation(to: previousApp)
             previousApp.activate(from: .current)
@@ -341,6 +364,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         editor.onScroll = { [weak self] localRect in
             self?.startScrolling(on: screen, localRect: localRect)
+        }
+        editor.onLive = { [weak self] localRect, shot in
+            self?.startLive(on: screen, localRect: localRect, shot: shot)
         }
         editor.onFinish = { [weak self] text in
             self?.endEditing(restore: false)

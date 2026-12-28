@@ -1,7 +1,11 @@
 import SwiftUI
-import AVFoundation
+@preconcurrency import AVFoundation
 import CoreMedia
 import CoreImage.CIFilterBuiltins
+import ImageIO
+@preconcurrency import Photos
+import UniformTypeIdentifiers
+import Carbon.HIToolbox
 
 struct Failure: LocalizedError {
     let errorDescription: String?
@@ -110,6 +114,210 @@ func checkPixels() throws {
     history.undo()
     history.commit([])
     try expect(!history.canRedo, "Invalidated redo")
+}
+
+func pngChunks(_ data: Data) -> [String] {
+    var chunks: [String] = []
+    var rest = data.dropFirst(8)
+    while rest.count >= 12 {
+        let length = rest.prefix(4).reduce(0) { $0 << 8 | Int($1) }
+        chunks.append(String(decoding: rest.dropFirst(4).prefix(4), as: UTF8.self))
+        rest = rest.dropFirst(12 + length)
+    }
+    return chunks
+}
+
+/// Screenshots, and images that came from the clipboard, are exported as pixels only.
+func checkExportMetadata() throws {
+    let clean = ["IHDR", "sRGB", "IDAT", "IEND"]
+    let source = try fixture(width: 120, height: 80)
+    let edited = try Renderer(source).flatten(source.pixelBounds, marks: [.mask(CGRect(x: 30, y: 30, width: 9, height: 9))])
+    try expect(pngChunks(try edited.png()) == clean, "Edited screenshot: \(pngChunks(try edited.png()))")
+
+    // A system screenshot on the clipboard carries EXIF and the profile of the monitor.
+    guard let space = CGColorSpace(name: CGColorSpace.displayP3) else { throw Failure("Display P3") }
+    for alpha in [CGImageAlphaInfo.noneSkipLast, .premultipliedLast] {
+        guard let context = CGContext(data: nil, width: 60, height: 40, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: alpha.rawValue) else { throw Failure("P3 bitmap") }
+        context.setFillColor(NSColor(srgbRed: 0.8, green: 0.3, blue: 0.1, alpha: 1).cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: 30, height: 40))
+        let data = NSMutableData()
+        guard let image = context.makeImage(),
+              let target = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
+            throw Failure("P3 fixture")
+        }
+        let details: [CFString: Any] = [
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifUserComment: "Screenshot"],
+            kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGSoftware: "PRIVATE"]
+        ]
+        CGImageDestinationAddImage(target, image, details as CFDictionary)
+        try expect(CGImageDestinationFinalize(target), "P3 fixture encoding")
+        let chunks = pngChunks(data as Data)
+        try expect(chunks.contains("iCCP") && chunks.contains("eXIf"), "Fixture without metadata: \(chunks)")
+
+        let exported = try CGImage.decode(CGImageSourceCreateWithData(data as CFData, nil)).png()
+        try expect(pngChunks(exported).filter { $0 != "IDAT" } == clean.filter { $0 != "IDAT" },
+                   "Clipboard image: \(pngChunks(exported))")
+        let result = try CGImage.decode(CGImageSourceCreateWithData(exported as CFData, nil))
+        try expect(result.width == 60 && result.height == 40, "Converted size")
+        // Compare bytes: colorAt adds a conversion of its own for colors between black and white.
+        let native = try Renderer(result).flatten(result.pixelBounds, marks: [])
+        guard let bytes = native.dataProvider?.data as Data? else { throw Failure("Converted pixels") }
+        let offset = 20 * native.bytesPerRow + 10 * 4
+        let filled = bytes[offset..<offset + 3].map(Int.init)
+        try expect(zip(filled, [26, 77, 204]).allSatisfy { abs($0 - $1) <= 1 }, "Converted color (BGR) \(filled)")
+        let empty = try color(result, x: 50, y: 20).alphaComponent
+        try expect(alpha == .premultipliedLast ? empty == 0 : empty == 1, "Converted transparency")
+    }
+}
+
+@MainActor
+func checkLivePhoto() async throws {
+    // Annotations follow the region and the scale of the movie, and keep the id that seeds the mosaic.
+    let screen = try fixture(width: 640, height: 480)
+    var brush = Style()
+    brush.brush = true
+    var stroke = Mark(.mosaic, brush, at: CGPoint(x: 120, y: 90))
+    stroke.extend(to: CGPoint(x: 160, y: 130))
+    let secret = CGRect(x: 180, y: 140, width: 60, height: 40)
+    let crop = CGRect(x: 100, y: 80, width: 320, height: 200)
+    guard let shot = LiveShot(image: screen, crop: crop, marks: [stroke, .mask(secret)]) else { throw Failure("Live shot") }
+    let halved = shot.marks(forWidth: 160)
+    try expect(halved[1].box == CGRect(x: 40, y: 30, width: 30, height: 20), "Scaled mask \(halved[1].box)")
+    try expect(halved[0].id == stroke.id && halved[0].style.brushWidth == brush.brushWidth / 2
+               && halved[0].box == CGRect(x: 10, y: 5, width: 20, height: 20), "Scaled brush \(halved[0].box)")
+
+    let files = try LivePhotoFiles()
+    defer { files.remove() }
+    let still = try shot.still()
+    try expect(still.width == 320 && still.height == 200, "Live still size")
+    try expect(try color(still, x: 100, y: 80).redComponent < 0.15, "Mask on the still image")
+    try files.write(still)
+    guard let source = CGImageSourceCreateWithURL(files.still as CFURL, nil),
+          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else {
+        throw Failure("Live still")
+    }
+    try expect((properties[kCGImagePropertyMakerAppleDictionary] as? [String: Any])?["17"] as? String == files.identifier,
+               "Pairing identifier")
+    let known: Set = [kCGImagePropertyExifColorSpace, kCGImagePropertyExifPixelXDimension, kCGImagePropertyExifPixelYDimension]
+    let exif = Set((properties[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]).keys)
+    try expect(exif.isSubset(of: known) && properties[kCGImagePropertyGPSDictionary] == nil, "Live still metadata \(exif)")
+
+    let movie: LiveMovieWriter
+    do {
+        movie = try LiveMovieWriter(files: files, width: 320, height: 200, marks: shot.marks(forWidth: 320))
+    } catch let error as NSError where error.domain == AVFoundationErrorDomain
+        && error.code == AVError.Code.encoderNotFound.rawValue {
+        return // Virtual machines without a video encoder.
+    }
+    for index in 0..<LiveMovieWriter.frameCount {
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 320, 200, kCVPixelFormatType_32BGRA,
+                            [kCVPixelBufferIOSurfacePropertiesKey: [String: Any]()] as CFDictionary, &buffer)
+        guard let buffer else { throw Failure("Live frame") }
+        try LiveMovieWriter.draw(on: buffer) { context in
+            context.setFillColor(NSColor.white.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 320, height: 200))
+            context.setFillColor(NSColor.red.cgColor)
+            context.fill(CGRect(x: 250, y: 0, width: 20, height: 2 * index))
+        }
+        let frame = try movie.annotated(buffer)
+        while try !movie.append(frame, at: index) { try await Task.sleep(for: .milliseconds(2)) }
+    }
+    try await movie.finish()
+
+    let asset = AVURLAsset(url: files.movie)
+    let duration = try await asset.load(.duration).seconds
+    try expect(abs(duration - 3) < 0.01, "Live movie duration \(duration)")
+    let generator = AVAssetImageGenerator(asset: asset)
+    generator.requestedTimeToleranceBefore = .zero
+    generator.requestedTimeToleranceAfter = .zero
+    for second in [0.0, 1.5, 2.9] {
+        let frame = try await generator.image(at: CMTime(seconds: second, preferredTimescale: 600)).image
+        try expect(try color(frame, x: 110, y: 80).redComponent < 0.2, "Mask at \(second) s")
+        try expect(try color(frame, x: 200, y: 20).greenComponent > 0.95, "Movie brightness at \(second) s")
+    }
+    let last = try await generator.image(at: CMTime(seconds: 2.9, preferredTimescale: 600)).image
+    try expect(try color(last, x: 260, y: 60).greenComponent < 0.2, "Movement recorded the right way up")
+
+    let photo = await files.load()
+    try expect(photo != nil, "The system recognizes the Live Photo")
+    let other = try LivePhotoFiles()
+    defer { other.remove() }
+    try other.write(still)
+    try FileManager.default.copyItem(at: files.movie, to: other.movie)
+    let mismatched = await other.load()
+    try expect(mismatched == nil, "Files with different identifiers are not a Live Photo")
+
+    let first = try files.copy(to: other.folder.appendingPathComponent(".."))
+    let second = try files.copy(to: other.folder.appendingPathComponent(".."))
+    defer { for url in first + second { try? FileManager.default.removeItem(at: url) } }
+    try expect(Set(first + second).count == 4 && (first + second).allSatisfy { FileManager.default.fileExists(atPath: $0.path) },
+               "Saved copies keep both files and replace nothing")
+    try expect(second[0].deletingPathExtension() == second[1].deletingPathExtension(), "Saved pair shares one name")
+
+    let panel = KeyPanel(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+    panel.isReleasedWhenClosed = false
+    let state = LiveHUDState()
+    state.progress = 0.6
+    let hud = NSHostingView(rootView: LiveHUDView(state: state, onCancel: {}).padding(16))
+    panel.setContentSize(hud.fittingSize)
+    panel.contentView = hud
+    try snapshot(hud, name: "Live-HUD")
+    if let photo {
+        let card = NSHostingView(rootView: LivePreviewCard(photo: photo, onAddToPhotos: {}, onSave: {}, onClose: {}))
+        panel.setContentSize(card.fittingSize)
+        panel.contentView = card
+        try snapshot(card, name: "Live-Card")
+    }
+    panel.close()
+}
+
+func keyPress(_ code: Int, _ flags: NSEvent.ModifierFlags = [], window: Int = 0) throws -> NSEvent {
+    guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                                       windowNumber: window, context: nil, characters: "",
+                                       charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(code)) else {
+        throw Failure("Synthetic key \(code)")
+    }
+    return event
+}
+
+@MainActor
+func checkShortcuts() throws {
+    let labels = Shortcut.functionKeys.map { Shortcut(code: $0, modifiers: []) }.map { $0.valid ? $0.label : "invalid" }
+    try expect(labels == (1...12).map { "F\($0)" }, "Function keys alone: \(labels)")
+    // Real F key events carry the fn flag, which is not part of the shortcut.
+    let combined = Shortcut(try keyPress(kVK_F5, [.function, .control, .shift]))
+    try expect(combined.valid && combined.label == "⌃⇧F5", "Function key combination \(combined.label)")
+    try expect(Shortcut(code: kVK_F12, modifiers: []).menuKey?.unicodeScalars.first?.value == UInt32(NSF12FunctionKey),
+               "Function key in menus")
+    try expect(Command.capture.standard.menuKey == "a", "Letter in menus")
+    let unsupported: [(Int, NSEvent.ModifierFlags)] = [(kVK_ANSI_A, []), (kVK_ANSI_A, .shift),
+                                                       (kVK_F13, []), (kVK_Space, .option)]
+    for (code, flags) in unsupported {
+        try expect(!Shortcut(code: code, modifiers: flags).valid, "Unsupported key accepted: \(code)")
+    }
+
+    let suite = "SnapletChecks.\(UUID().uuidString)"
+    guard let defaults = UserDefaults(suiteName: suite) else { throw Failure("Defaults suite") }
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let preferences = Preferences(defaults: defaults)
+    // Local commands only: assigning a global one would register it with the system.
+    preferences.assign(Shortcut(code: kVK_F6, modifiers: []), to: .redact)
+    preferences.assign(Shortcut(code: kVK_F6, modifiers: .shift), to: .ocr)
+    try expect(preferences.warning == nil, "Function key assignment: \(preferences.warning ?? "")")
+    preferences.assign(Shortcut(code: kVK_F6, modifiers: []), to: .ocr)
+    try expect(preferences.warning != nil, "Function key conflict")
+    let reloaded = Preferences(defaults: defaults).shortcuts
+    try expect(reloaded[.redact]?.label == "F6" && reloaded[.ocr]?.label == "⇧F6", "Function keys saved")
+
+    let pin = PinView(image: try fixture(width: 80, height: 60), natural: CGSize(width: 80, height: 60),
+                      preferences: preferences)
+    var actions: [EditorAction?] = []
+    pin.edit = { actions.append($0) }
+    pin.keyDown(with: try keyPress(kVK_F6, .function))
+    pin.keyDown(with: try keyPress(kVK_F6, [.function, .shift]))
+    try expect(actions == [.redact, .ocr], "Function keys on a pin: \(actions)")
 }
 
 func checkPatterns() throws {
@@ -709,6 +917,15 @@ func checkScreenGestures(panel: NSPanel, preferences: Preferences) throws {
     editor.onScroll = { scrolledRect = $0 }
     editor.act(.scroll)
     try expect(scrolledRect == recordedRect, "Long screenshot region \(String(describing: scrolledRect))")
+    var live: (rect: CGRect, shot: LiveShot)?
+    editor.onLive = { live = ($0, $1) }
+    editor.history.commit([.mask(CGRect(x: 300, y: 220, width: 50, height: 30))])
+    editor.act(.live)
+    try expect(live?.rect == recordedRect && live?.shot.image.width == 800 && live?.shot.image.height == 500,
+               "Live Photo region \(String(describing: live?.rect))")
+    try expect(live?.shot.marks.first?.box == CGRect(x: 100, y: 100, width: 50, height: 30), "Live Photo keeps annotations")
+    let toolbar = NSHostingView(rootView: EditorToolbar(box: editor.box, preferences: preferences, wraps: false, canRecord: true))
+    try expect(toolbar.fittingSize.width <= EditorToolbar.rowWidth - 16, "Toolbar fits before it wraps: \(toolbar.fittingSize.width)")
     scrolledRect = nil
     editor.crop = CGRect(x: 100, y: 100, width: 600, height: 120)
     editor.act(.scroll)
@@ -753,10 +970,13 @@ struct Checks {
             try await checkScrolling()
             try await long
             try checkPixels()
+            try checkExportMetadata()
+            try await checkLivePhoto()
+            try checkShortcuts()
             try checkPatterns()
             try checkRecognition()
             try await checkInterface()
-            print("PASS settings, geometry, recording, scrolling, render, history, PNG, input validation, OCR, QR, shortcuts and editor")
+            print("PASS settings, geometry, recording, scrolling, render, history, PNG, metadata, Live Photo, input validation, OCR, QR, shortcuts and editor")
         } catch {
             print("FAIL \(error.localizedDescription)")
             exit(1)

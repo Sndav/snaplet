@@ -49,7 +49,7 @@ struct ImageWork: @unchecked Sendable {
             return .codes(codes)
         case .pin: return .pin(flat)
         case .finish, .copy, .save: return .png(try flat.png())
-        case .cancel, .undo, .redo, .record, .scroll: throw CancellationError()
+        case .cancel, .undo, .redo, .record, .scroll, .live: throw CancellationError()
         }
     }
 }
@@ -106,16 +106,24 @@ extension EditorView {
         if (action == .redact || action == .ocr) && textInput != nil { return }
         commitText()
         guard let crop else { return }
-        if action == .record || action == .scroll {
+        if action == .record || action == .scroll || action == .live {
             guard canRecord else { return }
-            let recording = action == .record
-            let minimum = recording ? RecordingGeometry.minimumSidePoints : ScrollCaptureController.minimumSide
+            let scrolling = action == .scroll
+            let minimum = scrolling ? ScrollCaptureController.minimumSide : RecordingGeometry.minimumSidePoints
             guard let normalized = RecordingGeometry.normalizedSourceRect(viewRect(crop), in: bounds.size,
                                                                           minSide: minimum) else {
-                message(recording ? L10n.Record.areaTooSmall : L10n.Scroll.areaTooSmall)
+                message(scrolling ? L10n.Scroll.areaTooSmall : L10n.Record.areaTooSmall)
                 return
             }
-            (recording ? onRecord : onScroll)?(normalized)
+            if action == .live {
+                // The still image covers exactly the region that the movie will show.
+                let area = normalized.applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
+                    .integral.intersection(pixels)
+                guard let shot = LiveShot(image: renderer.image, crop: area, marks: history.marks) else { return }
+                onLive?(normalized, shot)
+            } else {
+                (scrolling ? onScroll : onRecord)?(normalized)
+            }
             return
         }
         if action == .undo {

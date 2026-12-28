@@ -193,6 +193,29 @@ enum L10n {
         }
     }
 
+    // MARK: - Live Photo
+    enum Live {
+        static var action: String { localized("LIVE 图", "Live Photo") }
+        static var actionTip: String { localized("LIVE 图（当前画面 + 接下来 3 秒动态）", "Live Photo (this image + the next 3 seconds)") }
+        static var capturing: String { localized("正在拍摄 LIVE 图", "Capturing Live Photo") }
+        static var finishing: String { localized("正在生成 LIVE 图", "Finishing Live Photo") }
+        static var previewTitle: String { localized("LIVE 图已生成", "Live Photo Ready") }
+        static var previewNote: String { localized("点击画面播放 · 保存前请检查动态部分", "Click to play · Review the motion before saving") }
+        static var addToPhotos: String { localized("存入“照片”", "Add to Photos") }
+        static var saveFiles: String { localized("保存到文件夹…", "Save to Folder…") }
+        static var saveNote: String {
+            localized("LIVE 图由同名的 JPG 和 MOV 组成，导入“照片”时请同时选中两个文件。",
+                      "A Live Photo is a JPG and a MOV with the same name. Select both when importing into Photos.")
+        }
+        static var discardTip: String { localized("关闭且不保存  Esc", "Close Without Saving  Esc") }
+        static var addedToPhotos: String { localized("已存入“照片”", "Added to Photos") }
+        static var photosDenied: String {
+            localized("请在系统设置 → 隐私与安全性 → 照片中允许 Snaplet 添加照片",
+                      "Allow Snaplet to add photos in System Settings → Privacy & Security → Photos")
+        }
+        static func addFailed(_ reason: String) -> String { localized("存入“照片”失败 · \(reason)", "Could not add to Photos · \(reason)") }
+    }
+
     // MARK: - Settings
     enum Settings {
         static var pageGeneral: String { localized("通用", "General") }
@@ -296,8 +319,8 @@ enum L10n {
         static var clearShortcut: String { localized("清除快捷键", "Clear Shortcut") }
         static func resetShortcut(_ key: String) -> String { localized("恢复默认 \(key)", "Reset to \(key)") }
         static var shortcutGuide: String {
-            localized("点击按键框后按下 ⌘、⌥ 或 ⌃ 搭配字母或数字，按 Esc 取消。",
-                      "Click a key box and press ⌘, ⌥, or ⌃ with a letter or number. Press Esc to cancel.")
+            localized("点击按键框后按下 F1–F12（可单独使用），或 ⌘、⌥、⌃ 搭配字母或数字，按 Esc 取消。若 F 键触发的是亮度、音量等功能，请同时按住 fn。",
+                      "Click a key box and press F1–F12, alone or with modifiers, or ⌘, ⌥, or ⌃ with a letter or number. Press Esc to cancel. If F keys control brightness or volume, hold fn.")
         }
 
         static var sectionPrivacy: String { localized("一键打码检测类型", "Smart Redact Detection") }
@@ -344,7 +367,7 @@ enum L10n {
             localized("\(keys.joined(separator: "、")) 已被其他应用占用，请重新设置。",
                       "Already in use: \(keys.joined(separator: ", ")).")
         }
-        static var invalidShortcut: String { localized("请使用 ⌘、⌥ 或 ⌃ 搭配字母或数字。", "Combine ⌘, ⌥, or ⌃ with a letter or number.") }
+        static var invalidShortcut: String { localized("请使用 F1–F12，或 ⌘、⌥、⌃ 搭配字母或数字。", "Use F1–F12, or combine ⌘, ⌥, or ⌃ with a letter or number.") }
         static func conflictShortcut(_ key: String) -> String { localized("\(key) 与现有快捷键冲突，已保留原设置。", "\(key) conflicts with an existing shortcut.") }
         static func registerShortcutFailed(_ key: String) -> String { localized("\(key) 注册失败，可能已被系统占用。", "Could not register \(key). It may be reserved by macOS.") }
         static var unregisterShortcutFailed: String { localized("无法解除旧快捷键，请重启 Snaplet。", "Could not unregister previous shortcut. Restart Snaplet.") }

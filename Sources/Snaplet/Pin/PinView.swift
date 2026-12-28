@@ -67,11 +67,8 @@ final class PinView: NSView {
     override func cancelOperation(_ sender: Any?) { close?() }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == kVK_Escape {
-            close?()
-        } else {
-            super.keyDown(with: event)
-        }
+        // AppKit only guarantees performKeyEquivalent for ⌘ combinations, not for a bare F key.
+        if !handleKey(event) { super.keyDown(with: event) }
     }
 
     override func updateTrackingAreas() {
@@ -203,6 +200,10 @@ final class PinView: NSView {
     @objc private func closeImage() { close?() }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        handleKey(event) || super.performKeyEquivalent(with: event)
+    }
+
+    func handleKey(_ event: NSEvent) -> Bool {
         if event.keyCode == kVK_Escape {
             closeImage()
             return true
@@ -219,7 +220,7 @@ final class PinView: NSView {
         } else if key.modifiers == .command && key.code == kVK_ANSI_W {
             closeImage()
         } else {
-            return super.performKeyEquivalent(with: event)
+            return false
         }
         return true
     }

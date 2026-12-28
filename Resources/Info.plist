@@ -23,6 +23,7 @@
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSPhotoLibraryAddUsageDescription</key><string>仅在你点击“存入照片”时，把刚截取的 LIVE 图添加到照片图库，不读取已有照片。</string>
     <key>NSScreenCaptureUsageDescription</key><string>仅在你启动截图、录屏或扫码时读取屏幕，在本机完成编辑、录制与识别。</string>
 </dict>
 </plist>

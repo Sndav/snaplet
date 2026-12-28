@@ -87,25 +87,59 @@ extension CGImage {
     }
 
     /// Parallel multi-core lossless PNG encoder (pigz-style independent Z_SYNC_FLUSH
-    /// deflate strips + O(1) adler32_combine / crc32_combine). Falls back to ImageIO
-    /// for non-standard pixel formats.
+    /// deflate strips + O(1) adler32_combine / crc32_combine).
+    ///
+    /// The file holds pixels and the standard sRGB tag, nothing else. Other formats, such as images
+    /// from the clipboard, are converted first: ImageIO would add EXIF and the source's color profile,
+    /// and the profile of a screenshot names the monitor it was taken on.
     func png() throws -> Data {
-        if let fast = fastParallelOpaquePNG() {
-            return fast
+        if let fast = fastParallelOpaquePNG() { return fast }
+        let isOpaque = [.none, .noneSkipFirst, .noneSkipLast].contains(alphaInfo)
+        let context: CGContext
+        if isOpaque {
+            context = try Renderer.bitmap(width: width, height: height)
+        } else {
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let transparent = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                              bytesPerRow: 0, space: space,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                throw PictureError.allocation
+            }
+            context = transparent
         }
+        context.draw(self, in: pixelBounds)
+        guard let converted = context.makeImage() else { throw PictureError.allocation }
+        if isOpaque, let fast = converted.fastParallelOpaquePNG() { return fast }
         let data = NSMutableData()
         guard let target = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
             throw PictureError.encoding
         }
-        CGImageDestinationAddImage(target, self, nil)
+        CGImageDestinationAddImage(target, converted, nil)
         guard CGImageDestinationFinalize(target) else { throw PictureError.encoding }
-        return data as Data
+        return try Self.pixelsOnly(data as Data)
+    }
+
+    /// Drops every PNG chunk that is not needed to draw the image.
+    private static func pixelsOnly(_ png: Data) throws -> Data {
+        var output = Data(png.prefix(8))
+        var rest = png.dropFirst(8)
+        while rest.count >= 12 {
+            let length = rest.prefix(4).reduce(0) { $0 << 8 | Int($1) }
+            guard rest.count >= 12 + length else { break }
+            let type = String(decoding: rest.dropFirst(4).prefix(4), as: UTF8.self)
+            if ["IHDR", "PLTE", "tRNS", "IDAT", "IEND"].contains(type) { output.append(rest.prefix(12 + length)) }
+            if type == "IHDR" { appendChunk(type: (0x73, 0x52, 0x47, 0x42), body: [0], to: &output) }
+            if type == "IEND" { return output }
+            rest = rest.dropFirst(12 + length)
+        }
+        throw PictureError.encoding
     }
 
     private func fastParallelOpaquePNG() -> Data? {
         guard bitsPerComponent == 8, bitsPerPixel == 32,
               alphaInfo == .noneSkipFirst,
               byteOrderInfo == .order32Little,
+              colorSpace?.name == CGColorSpace.sRGB,
               width > 0, height > 0,
               let providerData = dataProvider?.data else {
             return nil

@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum EditorAction {
-    case undo, redo, pin, record, scroll, save, copy, cancel, finish, redact, qr, ocr
+    case undo, redo, pin, record, scroll, live, save, copy, cancel, finish, redact, qr, ocr
 }
 
 @MainActor
@@ -22,6 +22,9 @@ final class Toolbox: ObservableObject {
 
 /// Compact icon-only frosted-glass floating toolbar; labels appear cleanly on hover.
 struct EditorToolbar: View {
+    /// Below this window width the groups are stacked instead of placed in one row.
+    static let rowWidth: CGFloat = 760
+
     @ObservedObject var box: Toolbox
     let preferences: Preferences
     var wraps: Bool
@@ -101,6 +104,7 @@ struct EditorToolbar: View {
             commandIcon(.pin, help: Command.pin.title, action: .pin)
             if canRecord {
                 scrollIcon
+                liveIcon
                 recordIcon
             }
         }
@@ -117,6 +121,19 @@ struct EditorToolbar: View {
             Image(systemName: ScrollCaptureController.symbol).font(.system(size: 14.5, weight: .medium))
         }
         .accessibilityLabel(L10n.Scroll.action)
+    }
+
+    private var liveIcon: some View {
+        GlassToolbarButton(
+            accentHover: true,
+            tooltip: L10n.Live.actionTip,
+            onHoverTip: { box.hoverTip?($0) }
+        ) {
+            box.action?(.live)
+        } label: {
+            Image(systemName: LiveCaptureController.symbol).font(.system(size: 14.5, weight: .medium))
+        }
+        .accessibilityLabel(L10n.Live.action)
     }
 
     private var recordIcon: some View {

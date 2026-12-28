@@ -20,7 +20,7 @@ extension EditorView {
         Task { @MainActor [weak self] in
             guard let self, self.controls == nil else { return }
             let bar = self.mount(EditorToolbar(box: self.box, preferences: self.preferences,
-                                               wraps: self.bounds.width < 710, canRecord: self.canRecord))
+                                               wraps: self.bounds.width < EditorToolbar.rowWidth, canRecord: self.canRecord))
             bar.isHidden = true
             self.controls = bar
         }
@@ -87,7 +87,7 @@ extension EditorView {
         if box.canRedo != history.canRedo { box.canRedo = history.canRedo }
         if controls == nil {
             controls = mount(EditorToolbar(box: box, preferences: preferences,
-                                           wraps: bounds.width < 710, canRecord: canRecord))
+                                           wraps: bounds.width < EditorToolbar.rowWidth, canRecord: canRecord))
         }
         guard let controls else { return }
         controls.isHidden = false
@@ -485,6 +485,7 @@ extension EditorView {
                        (L10n.Editor.scanQR, #selector(scanFromMenu))]
         if canRecord {
             actions.append((L10n.Scroll.action, #selector(scrollFromMenu)))
+            actions.append((L10n.Live.action, #selector(liveFromMenu)))
             actions.append((L10n.Editor.recordSelection, #selector(recordFromMenu)))
         }
         for (title, selector) in actions {
@@ -499,6 +500,7 @@ extension EditorView {
     @objc private func scanFromMenu() { act(.qr) }
     @objc private func recordFromMenu() { act(.record) }
     @objc private func scrollFromMenu() { act(.scroll) }
+    @objc private func liveFromMenu() { act(.live) }
 
     func closeResults() {
         preview?.removeFromSuperview()

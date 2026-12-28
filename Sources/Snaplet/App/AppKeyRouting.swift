@@ -39,6 +39,14 @@ extension Application {
                     self.scroller.cancel()
                     return nil
                 }
+                if self.live.isBusy {
+                    self.live.cancel()
+                    return nil
+                }
+                if self.live.previewPanel?.isKeyWindow == true {
+                    self.live.closePreview()
+                    return nil
+                }
                 if self.recorder.previewPanel?.isKeyWindow == true {
                     self.recorder.closePreview()
                     return nil
@@ -91,6 +99,10 @@ extension Application {
         }
         if scroller.isBusy {
             scroller.cancel()
+            return
+        }
+        if live.isBusy {
+            live.cancel()
             return
         }
         activeEditor()?.handleEscape()

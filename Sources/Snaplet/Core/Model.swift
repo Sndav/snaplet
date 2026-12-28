@@ -207,6 +207,24 @@ struct Mark: Identifiable {
         return result
     }
 
+    /// Keeps the id, which seeds the mosaic pattern.
+    func scaled(by factor: CGFloat) -> Mark {
+        let transform = CGAffineTransform(scaleX: factor, y: factor)
+        var result = self
+        result.start = start.applying(transform)
+        result.end = end.applying(transform)
+        result.style.width *= factor
+        result.style.fontSize *= factor
+        result.style.pixelSize *= factor
+        result.style.brushWidth *= factor
+        if let path {
+            let resized = CGMutablePath()
+            resized.addPath(path, transform: transform)
+            result.path = resized
+        }
+        return result
+    }
+
     func hit(_ point: CGPoint, tolerance: CGFloat) -> Bool {
         let hitTol = max(tolerance, 5)
         guard paintBounds.expanded(hitTol).contains(point) else { return false }
