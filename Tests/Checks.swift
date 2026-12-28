@@ -1,4 +1,6 @@
 import SwiftUI
+import AVFoundation
+import CoreMedia
 import CoreImage.CIFilterBuiltins
 
 struct Failure: LocalizedError {
@@ -153,6 +155,143 @@ func checkOptions() throws {
     try expect(options.measurement(area, scale: 0.5) == nil, "Hidden measurements")
     let encoded = try PropertyListEncoder().encode(options)
     try expect(try PropertyListDecoder().decode(Options.self, from: encoded) == options, "Settings round-trip")
+    // Verify legacy v1 plist without the `record` key still decodes cleanly with defaults.
+    var legacyDict = try PropertyListSerialization.propertyList(from: encoded, format: nil) as? [String: Any] ?? [:]
+    legacyDict.removeValue(forKey: "record")
+    let legacyData = try PropertyListSerialization.data(fromPropertyList: legacyDict, format: .binary, options: 0)
+    let decodedLegacy = try PropertyListDecoder().decode(Options.self, from: legacyData)
+    try expect(decodedLegacy.record == RecordOptions(), "Legacy options migration preserves recording defaults")
+    var badRecord = RecordOptions()
+    badRecord.fps = 144
+    badRecord.countdown = 9
+    badRecord.validate()
+    try expect(badRecord.fps == 30 && badRecord.countdown == 0, "Invalid record options clamped")
+}
+
+func checkRecording() async throws {
+    // 1. Source rect clamping and minimum bounds
+    let display = CGSize(width: 1440, height: 900)
+    try expect(RecordingGeometry.normalizedSourceRect(CGRect(x: 10, y: 10, width: 12, height: 12), in: display) == nil,
+               "Reject tiny recording area")
+    let clipped = RecordingGeometry.normalizedSourceRect(CGRect(x: -20, y: 50.4, width: 400.2, height: 300.6), in: display)
+    try expect(clipped == CGRect(x: 0, y: 50, width: 381, height: 301), "Clipped recording rect \(String(describing: clipped))")
+
+    // 2. Display-local top-left to AppKit global bottom-left conversion (including secondary monitor!)
+    let primary = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    let primaryGlobal = RecordingGeometry.appKitScreenRect(localRect: CGRect(x: 100, y: 50, width: 400, height: 300),
+                                                         screenFrame: primary)
+    try expect(primaryGlobal == CGRect(x: 100, y: 550, width: 400, height: 300), "Primary AppKit rect")
+
+    let secondary = CGRect(x: -1920, y: -200, width: 1920, height: 1080)
+    let secondaryGlobal = RecordingGeometry.appKitScreenRect(localRect: CGRect(x: 40, y: 20, width: 500, height: 260),
+                                                           screenFrame: secondary)
+    try expect(secondaryGlobal == CGRect(x: -1880, y: 600, width: 500, height: 260), "Secondary AppKit rect")
+
+    // 3. Even pixel dimensions & 5K codec limits
+    let oddPixels = RecordingGeometry.outputPixelSize(for: CGRect(x: 0, y: 0, width: 301, height: 201),
+                                                      backingScale: 1, codec: .h264)
+    try expect(oddPixels.width % 2 == 0 && oddPixels.height % 2 == 0 && oddPixels.width == 300 && oddPixels.height == 200,
+               "Even H.264 pixel size")
+
+    let studio5K = CGRect(x: 0, y: 0, width: 2560, height: 1440)
+    let h264Size = RecordingGeometry.outputPixelSize(for: studio5K, backingScale: 2, codec: .h264)
+    try expect(h264Size.width <= 4096 && h264Size.height <= 2304 && h264Size.width % 2 == 0 && h264Size.height % 2 == 0,
+               "H.264 5K downscale within codec limits: \(h264Size)")
+    let hevcSize = RecordingGeometry.outputPixelSize(for: studio5K, backingScale: 2, codec: .hevc)
+    try expect(hevcSize.width == 5120 && hevcSize.height == 2880, "HEVC keeps native 5K resolution: \(hevcSize)")
+
+    // 4. Formatting & bitrate
+    try expect(RecordingGeometry.formatDuration(0) == "00:00", "Duration 0")
+    try expect(RecordingGeometry.formatDuration(65.8) == "01:05", "Duration mm:ss")
+    try expect(RecordingGeometry.formatDuration(3661) == "1:01:01", "Duration h:mm:ss")
+    let h264Rate = RecordingGeometry.recommendedBitrate(width: 1920, height: 1080, fps: 30, codec: .h264)
+    let hevcRate = RecordingGeometry.recommendedBitrate(width: 1920, height: 1080, fps: 30, codec: .hevc)
+    try expect(h264Rate > hevcRate && hevcRate >= 1_500_000, "Bitrate scaling")
+
+    // 5. Unique output URL generation & collision deduplication
+    let tempDir = URL(fileURLWithPath: ".build/Checks/RecordTest-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+    let fixedDate = Date(timeIntervalSince1970: 1_765_963_200)
+    let firstURL = try RecordingGeometry.uniqueOutputURL(in: tempDir, date: fixedDate)
+    try Data("a".utf8).write(to: firstURL)
+    let secondURL = try RecordingGeometry.uniqueOutputURL(in: tempDir, date: fixedDate)
+    try expect(secondURL != firstURL && secondURL.lastPathComponent.hasSuffix("-2.mp4"), "Unique output filename")
+
+    // 6. Audio CMSampleBuffer re-timing for Pause/Resume
+    var asbd = AudioStreamBasicDescription(
+        mSampleRate: 48_000,
+        mFormatID: kAudioFormatLinearPCM,
+        mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+        mBytesPerPacket: 8,
+        mFramesPerPacket: 1,
+        mBytesPerFrame: 8,
+        mChannelsPerFrame: 2,
+        mBitsPerChannel: 32,
+        mReserved: 0
+    )
+    var formatDesc: CMAudioFormatDescription?
+    guard CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &asbd, layoutSize: 0, layout: nil,
+                                         magicCookieSize: 0, magicCookie: nil, extensions: nil,
+                                         formatDescriptionOut: &formatDesc) == noErr,
+          let audioDesc = formatDesc else {
+        throw Failure("Audio format description")
+    }
+    var timing = CMSampleTimingInfo(
+        duration: CMTime(value: 1, timescale: 48_000),
+        presentationTimeStamp: CMTime(seconds: 10.0, preferredTimescale: 600),
+        decodeTimeStamp: .invalid
+    )
+    var rawAudio: CMSampleBuffer?
+    guard CMSampleBufferCreate(allocator: kCFAllocatorDefault, dataBuffer: nil, dataReady: true,
+                               makeDataReadyCallback: nil, refcon: nil, formatDescription: audioDesc,
+                               sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+                               sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &rawAudio) == noErr,
+          let sample = rawAudio,
+          let retimed = ScreenVideoRecorder.retimeSampleBuffer(sample, subtracting: CMTime(seconds: 2.5, preferredTimescale: 600)) else {
+        throw Failure("Audio sample re-timing")
+    }
+    let adjustedSeconds = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(retimed))
+    try expect(abs(adjustedSeconds - 7.5) < 0.001, "Adjusted audio PTS: \(adjustedSeconds)")
+
+    // 7. Real AVAssetWriter H.264 MP4 smoke test (proves AVFoundation + VideoToolbox pipeline works)
+    let mp4URL = tempDir.appendingPathComponent("smoke.mp4")
+    let writer = try AVAssetWriter(outputURL: mp4URL, fileType: .mp4)
+    let vInput = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        AVVideoCodecKey: AVVideoCodecType.h264,
+        AVVideoWidthKey: 160,
+        AVVideoHeightKey: 120
+    ])
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+        assetWriterInput: vInput,
+        sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: 160,
+            kCVPixelBufferHeightKey as String: 120
+        ]
+    )
+    try expect(writer.canAdd(vInput), "AVAssetWriter canAdd video input")
+    writer.add(vInput)
+    if writer.startWriting() {
+        writer.startSession(atSourceTime: .zero)
+        var pixelBuffer: CVPixelBuffer?
+        guard CVPixelBufferCreate(kCFAllocatorDefault, 160, 120, kCVPixelFormatType_32BGRA, nil, &pixelBuffer) == kCVReturnSuccess,
+              let buffer = pixelBuffer else {
+            throw Failure("CVPixelBuffer allocation")
+        }
+        try expect(adaptor.append(buffer, withPresentationTime: .zero), "Append frame 0")
+        try expect(adaptor.append(buffer, withPresentationTime: CMTime(seconds: 0.5, preferredTimescale: 600)), "Append frame 1")
+        vInput.markAsFinished()
+        writer.endSession(atSourceTime: CMTime(seconds: 0.5, preferredTimescale: 600))
+        await writer.finishWriting()
+        try expect(writer.status == .completed, "AVAssetWriter completed: \(String(describing: writer.error))")
+        let attrs = try FileManager.default.attributesOfItem(atPath: mp4URL.path)
+        let mp4Size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+        try expect(mp4Size > 100, "Generated valid MP4 file (\(mp4Size) bytes)")
+    } else {
+        let nsError = writer.error as NSError?
+        try expect(nsError?.domain == AVFoundationErrorDomain && nsError?.code == AVError.Code.encoderNotFound.rawValue,
+                   "Unexpected AVAssetWriter startWriting failure: \(String(describing: writer.error))")
+    }
 }
 
 func checkRecognition() throws {
@@ -212,6 +351,51 @@ func checkRecognition() throws {
     try expect(regions.count == 1 && regions[0].minX >= 650, "Crop to image QR remap")
     let output = try Renderer(image).flatten(crop, marks: regions.map(Mark.mask))
     try expect(try Recognition.codes(in: output).isEmpty, "Masked QR remains readable")
+}
+
+// Vision finds nothing in a very tall picture, so long images are read in
+// strips. Numbers and codes lie across the cuts here, where a strip loses them.
+func checkLongRecognition() throws {
+    let bounds = CGRect(x: 0, y: 0, width: 1400, height: 9000)
+    let whole = Recognition.strips(of: CGRect(x: 0, y: 0, width: 6016, height: 3384), height: 1200, overlap: 240)
+    try expect(whole.count == 1, "A full screen takes one pass: \(whole.count)")
+    let strips = Recognition.strips(of: bounds, height: 1200, overlap: 240)
+    try expect(strips.first?.minY == 0 && strips.last?.maxY == bounds.maxY
+               && zip(strips, strips.dropFirst()).allSatisfy { $0.maxY - $1.minY >= 240 }, "Strips: \(strips)")
+
+    let context = try Renderer.bitmap(width: 1400, height: 9000)
+    context.setFillColor(NSColor.white.cgColor)
+    context.fill(bounds)
+    let filter = CIFilter.qrCodeGenerator()
+    filter.message = Data("https://example.com/long".utf8)
+    guard let code = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 16, y: 16)),
+          let bitmap = CIContext().createCGImage(code, from: code.extent) else { throw Failure("Long QR fixture") }
+    // Bitmap contexts count from the bottom; pixel rectangles from the top.
+    let codeRect = CGRect(x: 900, y: 2400 - bitmap.height / 2, width: bitmap.width, height: bitmap.height)
+    context.draw(bitmap, in: CGRect(x: codeRect.minX, y: 9000 - codeRect.maxY,
+                                    width: codeRect.width, height: codeRect.height))
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+    var secrets: [CGRect] = []
+    let font = NSFont.systemFont(ofSize: 26)
+    for (index, cut) in strips.flatMap({ [$0.minY, $0.maxY] }).filter({ $0 > 0 && $0 < 9000 }).sorted().enumerated() {
+        let text = NSAttributedString(string: "1380013\(8000 + index)", attributes: [.font: font])
+        let size = text.size()
+        let rect = CGRect(x: 60, y: cut - size.height / 2, width: size.width, height: size.height)
+        text.draw(at: CGPoint(x: rect.minX, y: 9000 - rect.maxY))
+        secrets.append(rect)
+    }
+    guard let image = context.makeImage() else { throw Failure("Long OCR fixture") }
+    let masks = try Recognition.masks(in: image, kinds: [.phone, .qr])
+    let missed = secrets.filter { secret in !masks.contains { $0.contains(secret.insetBy(dx: 4, dy: 8)) } }
+    try expect(missed.isEmpty && masks.count == secrets.count + 1, "Long redaction: \(masks.count), missed \(missed)")
+    try expect(masks.contains { $0.insetBy(dx: -20, dy: -20).contains(codeRect.insetBy(dx: 32, dy: 32)) }, "Long QR mask")
+    let codes = try Recognition.codes(in: image)
+    try expect(codes.count == 1 && codes[0].payload == "https://example.com/long", "Long QR scan: \(codes.count)")
+    let lines = try Recognition.text(in: image, options: TextOptions()).split(separator: "\n").map(String.init)
+    let expected = secrets.indices.map { "1380013\(8000 + $0)" }
+    try expect(lines.filter { $0.hasPrefix("1380013") } == expected, "Long OCR: \(lines)")
 }
 
 @MainActor
@@ -344,7 +528,70 @@ func checkInterface() async throws {
     try expect(pinSize == editor.crop?.size, "Pin crop resolution")
     editor.dispose()
     try checkScreenGestures(panel: panel, preferences: preferences)
+    try await checkLongImage(panel: panel, preferences: preferences)
     panel.close()
+}
+
+/// Tall images stay readable, scroll within limits, and keep view and pixel positions aligned.
+@MainActor
+func checkLongImage(panel: NSPanel, preferences: Preferences) async throws {
+    let frame = CGRect(x: 0, y: 0, width: 980, height: 650)
+    let page = try ScrollScene(rows: 6000, viewport: 600, width: 1200).page
+    let editor = EditorView(frame: frame, image: page, mode: .image, preferences: preferences, backing: 2, isLong: true)
+    panel.contentView = editor
+    panel.setContentSize(frame.size)
+    editor.begin()
+    try expect(editor.scale == 0.5 && editor.imageFrame == CGRect(x: 190, y: 60, width: 600, height: 3000),
+               "Readable long image \(editor.imageFrame)")
+    guard let toolbar = editor.controls else { throw Failure("Long image toolbar") }
+    let toolbarFrame = toolbar.frame
+    try expect(editor.bounds.contains(toolbarFrame), "Long image toolbar \(toolbarFrame)")
+    try snapshot(editor, name: "Editor-Long")
+    editor.scrollImage(by: 500)
+    try expect(editor.imageFrame.minY == 60, "Scroll stops at the top")
+    editor.scrollImage(by: -1000)
+    try expect(editor.imageFrame.minY == -940 && editor.pixelPoint(CGPoint(x: 190, y: 60)) == CGPoint(x: 0, y: 2000),
+               "Scrolled pixel position")
+    editor.history.commit([Mark.mask(CGRect(x: 100, y: 2300, width: 500, height: 200))])
+    try snapshot(editor, name: "Editor-Long-Scrolled")
+    editor.scrollImage(by: -10_000)
+    try expect(editor.imageFrame.maxY == 650 - 144 && toolbar.frame == toolbarFrame, "Scroll stops at the bottom")
+    var pinned: (CGSize, CGRect)?
+    editor.onPin = { image, frame in pinned = (image.pixelBounds.size, frame) }
+    editor.act(.pin)
+    await editor.operation?.value
+    try expect(pinned?.0 == page.pixelBounds.size && (pinned?.1.height ?? .infinity) <= 650, "Long pin fits the screen")
+    editor.dispose()
+    let short = EditorView(frame: frame, image: try Sample.receipt(), mode: .image, preferences: preferences,
+                           backing: 2, isLong: true)
+    try expect(short.scrollRange == nil, "Short result keeps the fitted layout")
+    short.dispose()
+
+    let state = ScrollHUDState()
+    state.size = CGSize(width: 1200, height: 4820)
+    state.hasScrolled = true
+    let run = try ScrollRun(ScrollScene(rows: 2600, viewport: 360), Array(stride(from: 0, through: 900, by: 90)))
+    state.preview = run.stitcher.preview(width: Int(ScrollPreviewView.imageWidth * 2), height: 600)
+    for (name, lost) in [("Scroll-HUD", false), ("Scroll-HUD-Lost", true)] {
+        state.isLost = lost
+        let host = NSHostingView(rootView: HStack(alignment: .top) {
+            ScrollHUDView(state: state, onCancel: {}, onFinish: {})
+            ScrollPreviewView(state: state).frame(width: 160, height: 330)
+        }.padding(16))
+        panel.setContentSize(host.fittingSize)
+        panel.contentView = host
+        try snapshot(host, name: name)
+    }
+
+    // Controls never cover the preview, also for small regions and regions at a screen edge
+    let safe = CGRect(x: 12, y: 12, width: 1400, height: 860)
+    for region in [CGRect(x: 300, y: 200, width: 600, height: 500), CGRect(x: 600, y: 400, width: 90, height: 90),
+                   CGRect(x: 1000, y: 100, width: 420, height: 700), CGRect(x: 0, y: 0, width: 1424, height: 884)] {
+        let preview = ScrollCaptureController.previewFrame(beside: region, in: safe)
+        let controls = ScrollCaptureController.controlsFrame(size: CGSize(width: 380, height: 40), near: region, in: safe)
+        try expect(safe.contains(preview) && safe.contains(controls), "Panels on screen for \(region)")
+        try expect(region.width > 1400 || !preview.intersects(controls), "Panels overlap for \(region)")
+    }
 }
 
 @MainActor
@@ -438,7 +685,52 @@ func checkScreenGestures(panel: NSPanel, preferences: Preferences) throws {
                "Live style update applied to selected annotation")
     editor.act(.undo)
     try expect(editor.history.marks[0].style.filled == false, "Undo reverts style change")
+    // Verify capture-mode toolbar exposes the Record button and invokes onRecord with display-local points
+    try expect(editor.canRecord, "Capture mode enables record action")
+    try snapshot(editor, name: "Editor-Capture")
+    var recordedRect: CGRect?
+    editor.onRecord = { recordedRect = $0 }
+    // Tiny crop is rejected without invoking onRecord
+    editor.crop = CGRect(x: 100, y: 100, width: 10, height: 10)
+    editor.act(.record)
+    try expect(recordedRect == nil, "Tiny capture crop rejected for recording")
+    // Valid crop converts pixels -> display-local points cleanly
+    editor.crop = CGRect(x: 200, y: 120, width: 800, height: 500)
+    guard let recordKey = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .option,
+                                           timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+                                           characters: "r", charactersIgnoringModifiers: "r",
+                                           isARepeat: false, keyCode: UInt16(Command.record.standard.code)) else {
+        throw Failure("Synthetic record key")
+    }
+    try expect(editor.handleKey(recordKey), "Editor-local record shortcut")
+    try expect(recordedRect == CGRect(x: 100, y: 60, width: 400, height: 250),
+               "Record region converted to display-local points: \(String(describing: recordedRect))")
+    var scrolledRect: CGRect?
+    editor.onScroll = { scrolledRect = $0 }
+    editor.act(.scroll)
+    try expect(scrolledRect == recordedRect, "Long screenshot region \(String(describing: scrolledRect))")
+    scrolledRect = nil
+    editor.crop = CGRect(x: 100, y: 100, width: 600, height: 120)
+    editor.act(.scroll)
+    try expect(scrolledRect == nil, "Region too flat for a long screenshot")
     editor.dispose()
+
+    // Snapshot floating Recording HUD (active & paused)
+    let hudState = RecordingHUDState()
+    hudState.elapsed = 14
+    hudState.audioEnabled = true
+    let hudHost = NSHostingView(rootView: RecordingHUDView(
+        state: hudState,
+        stopShortcut: "⌥R",
+        onTogglePause: {},
+        onDiscard: {},
+        onStop: {}
+    ).padding(16))
+    panel.appearance = NSAppearance(named: .darkAqua)
+    panel.setContentSize(hudHost.fittingSize)
+    panel.contentView = hudHost
+    try snapshot(hudHost, name: "Record-HUD")
+    panel.appearance = nil
 }
 
 @main
@@ -456,11 +748,15 @@ struct Checks {
             }
             try checkOptions()
             try checkGeometry()
+            try await checkRecording()
+            async let long: Void = Task.detached { try checkLongRecognition() }.value
+            try await checkScrolling()
+            try await long
             try checkPixels()
             try checkPatterns()
             try checkRecognition()
             try await checkInterface()
-            print("PASS settings, geometry, render, history, PNG, input validation, OCR, QR, shortcuts and editor")
+            print("PASS settings, geometry, recording, scrolling, render, history, PNG, input validation, OCR, QR, shortcuts and editor")
         } catch {
             print("FAIL \(error.localizedDescription)")
             exit(1)

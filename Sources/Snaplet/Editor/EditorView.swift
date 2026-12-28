@@ -23,7 +23,9 @@ final class EditorView: NSView, NSTextViewDelegate {
     let mode: EditorMode
     let displayOptions: Options
     let box = Toolbox()
-    let imageFrame: CGRect
+    private(set) var imageFrame: CGRect
+    /// Limits of `imageFrame.minY` when the image is taller than the window, otherwise nil.
+    let scrollRange: ClosedRange<CGFloat>?
     let scale: CGFloat
     let fixed: Bool
     let pipeline: EditorCanvasPipeline
@@ -82,7 +84,14 @@ final class EditorView: NSView, NSTextViewDelegate {
     var onExit: (() -> Void)?
     var onBegin: (() -> Void)?
     var onPin: ((CGImage, CGRect) -> Void)?
+    var onRecord: ((CGRect) -> Void)?
+    var onScroll: ((CGRect) -> Void)?
     var onFinish: ((String) -> Void)?
+
+    var canRecord: Bool {
+        if case .capture = mode { return true }
+        return false
+    }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -92,7 +101,8 @@ final class EditorView: NSView, NSTextViewDelegate {
     var pixels: CGRect { renderer.image.pixelBounds }
     var waiting: Bool { operationID != nil }
 
-    init(frame: CGRect, image: CGImage, mode: EditorMode, preferences: Preferences, backing: CGFloat) {
+    init(frame: CGRect, image: CGImage, mode: EditorMode, preferences: Preferences, backing: CGFloat,
+         isLong: Bool = false) {
         renderer = Renderer(image)
         self.preferences = preferences
         self.mode = mode
@@ -102,14 +112,26 @@ final class EditorView: NSView, NSTextViewDelegate {
         let computedScale: CGFloat
         let computedFrame: CGRect
         var initialCrop: CGRect?
+        var range: ClosedRange<CGFloat>?
         if case .image = mode {
             isFixed = true
             let fit = min((frame.width - 64) / size.width, (frame.height - 204) / size.height)
-            computedScale = min(1, max(1 / backing, min(480 / size.width, 280 / size.height)), fit)
-            let width = size.width * computedScale
-            let height = size.height * computedScale
-            computedFrame = CGRect(x: (frame.width - width) / 2, y: (frame.height - height - 68) / 2,
-                                   width: width, height: height)
+            let readable = min(1 / backing, (frame.width - 64) / size.width)
+            if (isLong || size.height >= size.width * 3) && fit < readable * 0.6 {
+                // Fitting the whole height would make text illegible. Keep it readable and scroll.
+                computedScale = readable
+                let top: CGFloat = 60
+                let height = size.height * readable
+                computedFrame = CGRect(x: (frame.width - size.width * readable) / 2, y: top,
+                                       width: size.width * readable, height: height)
+                range = (frame.height - 144 - height)...top
+            } else {
+                computedScale = min(1, max(1 / backing, min(480 / size.width, 280 / size.height)), fit)
+                let width = size.width * computedScale
+                let height = size.height * computedScale
+                computedFrame = CGRect(x: (frame.width - width) / 2, y: (frame.height - height - 68) / 2,
+                                       width: width, height: height)
+            }
             initialCrop = image.pixelBounds
         } else {
             isFixed = false
@@ -118,6 +140,7 @@ final class EditorView: NSView, NSTextViewDelegate {
             if case .scan = mode { initialCrop = image.pixelBounds }
         }
         fixed = isFixed
+        scrollRange = range
         scale = computedScale
         imageFrame = computedFrame
         pipeline = EditorCanvasPipeline(
@@ -169,6 +192,8 @@ final class EditorView: NSView, NSTextViewDelegate {
         onExit = nil
         onBegin = nil
         onPin = nil
+        onRecord = nil
+        onScroll = nil
         onFinish = nil
     }
 
@@ -245,6 +270,27 @@ final class EditorView: NSView, NSTextViewDelegate {
             hover = target
             syncOverlay()
         }
+    }
+
+    // MARK: - Scrolling Tall Images
+
+    override func scrollWheel(with event: NSEvent) {
+        guard scrollRange != nil, gesture == nil else {
+            super.scrollWheel(with: event)
+            return
+        }
+        scrollImage(by: event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 16))
+    }
+
+    func scrollImage(by delta: CGFloat) {
+        guard let scrollRange else { return }
+        let y = min(max((imageFrame.minY + delta).rounded(), scrollRange.lowerBound), scrollRange.upperBound)
+        let distance = y - imageFrame.minY
+        guard distance != 0 else { return }
+        imageFrame.origin.y = y
+        pipeline.moveImage(to: imageFrame)
+        textInput?.frame.origin.y += distance
+        syncOverlay()
     }
 
     // MARK: - Annotation Hit Testing

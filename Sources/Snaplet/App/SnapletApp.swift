@@ -23,6 +23,8 @@ struct SnapletMain {
 @MainActor
 final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let preferences = Preferences()
+    let recorder: RecordingController
+    let scroller: ScrollCaptureController
     let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     var settingsWindow: NSWindow?
     var keyMonitor: Any?
@@ -34,6 +36,17 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var toast: NSPanel?
     var hideToast: Task<Void, Never>?
     var restoreSettings = false
+    /// The app in front before the capture overlay, which gets the keyboard back for scrolling.
+    private var previousApp: NSRunningApplication?
+
+    /// No capture, editor, recording or long screenshot is in progress.
+    var isIdle: Bool { editors.isEmpty && capturing == nil && !recorder.isBusy && !scroller.isBusy }
+
+    override init() {
+        recorder = RecordingController(preferences: preferences)
+        scroller = ScrollCaptureController(preferences: preferences)
+        super.init()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         preferences.optionsChanged = { [weak self] previous, next in
@@ -45,6 +58,17 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         preferences.handle = { [weak self] command in self?.perform(command) }
         preferences.onEscape = { [weak self] in self?.handleGlobalEscape() }
         preferences.install()
+        recorder.onStateChanged = { [weak self] _ in self?.updateStatusBarAppearance() }
+        recorder.onNotify = { [weak self] text in self?.notify(text) }
+        recorder.onPermissionDenied = { [weak self] in self?.explainPermission() }
+        recorder.onActivateApp = { [weak self] in self?.activateApp() }
+        recorder.extraExcludedWindowIDs = { [weak self] in
+            guard let number = self?.toast?.windowNumber, number > 0 else { return [] }
+            return [CGWindowID(number)]
+        }
+        scroller.onNotify = { [weak self] text in self?.notify(text) }
+        scroller.onPermissionDenied = { [weak self] in self?.explainPermission() }
+        scroller.onComplete = { [weak self] image in self?.editImage(image, isLong: true) }
         installKeyMonitor()
         didFinishLaunch = true
 
@@ -83,7 +107,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if previous?.language != next.language, previous != nil {
             installEditingMenu()
             settingsWindow?.title = L10n.App.settingsTitle
-            status.button?.toolTip = L10n.App.statusTooltip
+            updateStatusBarAppearance()
         }
         if previous?.pinHeader != next.pinHeader && !next.pinHeader {
             for panel in pins.values { (panel.contentView as? PinView)?.hideHeader() }
@@ -91,8 +115,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard urls.count == 1, let url = urls.first, preferences.options.accepts(url),
-              editors.isEmpty, capturing == nil else { return }
+        guard urls.count == 1, let url = urls.first, preferences.options.accepts(url), isIdle else { return }
         if didFinishLaunch {
             perform(.capture)
         } else {
@@ -101,7 +124,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if editors.isEmpty { showSettings(.general) }
+        if isIdle { showSettings(.general) }
         return true
     }
 
@@ -109,6 +132,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         Capture.invalidateCache()
         if !editors.isEmpty { endEditing() }
         capturing?.cancel()
+        recorder.handleScreenParametersChanged()
+        scroller.finish()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        recorder.terminateImmediately()
+        scroller.cancel()
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -123,7 +153,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func showSettings(_ page: SettingsPage) {
-        guard editors.isEmpty, capturing == nil else { return }
+        guard isIdle else { return }
         let window: NSWindow
         if let settingsWindow {
             window = settingsWindow
@@ -162,6 +192,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let editor = activeEditor()
             switch command {
             case .pin: editor?.act(.pin)
+            case .record: editor?.act(.record)
             case .redact: editor?.act(.redact)
             case .ocr: editor?.act(.ocr)
             case .scan: editor?.act(.qr)
@@ -169,8 +200,33 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             return
         }
+        if scroller.isBusy {
+            switch command {
+            case .capture: scroller.finish()
+            case .pin: pastePin()
+            case .record, .scan, .redact, .ocr: break
+            }
+            return
+        }
+        if recorder.isRecordingActive {
+            switch command {
+            case .record: recorder.stopRecording()
+            case .pin: pastePin()
+            case .capture, .scan: notify(L10n.Record.alreadyRecording)
+            case .redact, .ocr: break
+            }
+            return
+        }
+        if recorder.isBusy {
+            if command == .record { recorder.discardRecording() }
+            return
+        }
         switch command {
         case .capture, .scan: capture(scan: command == .scan, fromMenu: fromMenu)
+        case .record:
+            let dismissUI = fromMenu || settingsWindow?.isVisible == true || toast?.isVisible == true
+            hideSettings()
+            recorder.beginSelection(dismissDelay: dismissUI)
         case .pin: pastePin()
         case .redact, .ocr: break
         }
@@ -192,6 +248,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 if dismissUI { try await Task.sleep(for: .milliseconds(35)) }
                 let shots = try await Capture.screens(scan: scan, options: preferences.options)
                 try Task.checkCancellation()
+                previousApp = NSWorkspace.shared.frontmostApplication
                 activateApp()
                 for shot in shots {
                     let mode: EditorMode = scan ? .scan : .capture(windows: shot.windows)
@@ -221,11 +278,20 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if alert.runModal() == .alertFirstButtonReturn { Capture.openSettings() }
     }
 
-    func editImage(_ image: CGImage, action: EditorAction? = nil, original: UUID? = nil) {
-        guard editors.isEmpty, capturing == nil, let screen = NSScreen.underCursor else { return }
+    private func startScrolling(on screen: NSScreen, localRect: CGRect) {
+        endEditing(restore: false)
+        scroller.start(on: screen, localRect: localRect)
+        if let previousApp, previousApp != .current, !previousApp.isTerminated {
+            NSApp.yieldActivation(to: previousApp)
+            previousApp.activate(from: .current)
+        }
+    }
+
+    func editImage(_ image: CGImage, action: EditorAction? = nil, original: UUID? = nil, isLong: Bool = false) {
+        guard isIdle, let screen = NSScreen.underCursor else { return }
         hideSettings()
         activateApp()
-        let editor = makeEditor(image, screen: screen, mode: .image)
+        let editor = makeEditor(image, screen: screen, mode: .image, isLong: isLong)
         if let original {
             editor.onPin = { [weak self] image, frame in
                 guard let self else { return }
@@ -240,7 +306,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let action { editor.act(action) }
     }
 
-    private func makeEditor(_ image: CGImage, screen: NSScreen, mode: EditorMode) -> EditorView {
+    private func makeEditor(_ image: CGImage, screen: NSScreen, mode: EditorMode,
+                            isLong: Bool = false) -> EditorView {
         let panel = KeyPanel(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         panel.becomesKeyOnlyIfNeeded = false
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
@@ -253,7 +320,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.isOpaque = true
         let editor = EditorView(frame: CGRect(origin: .zero, size: screen.frame.size),
                                 image: image, mode: mode, preferences: preferences,
-                                backing: screen.backingScaleFactor)
+                                backing: screen.backingScaleFactor, isLong: isLong)
         editor.onExit = { [weak self] in self?.endEditing() }
         editor.onBegin = { [weak self, weak panel] in
             guard let self, let panel else { return }
@@ -266,6 +333,14 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         editor.onPin = { [weak self] image, frame in
             self?.endEditing(restore: false)
             self?.pin(image, frame: frame)
+        }
+        editor.onRecord = { [weak self] localRect in
+            guard let self else { return }
+            self.endEditing(restore: false)
+            self.recorder.startRecording(on: screen, localRect: localRect)
+        }
+        editor.onScroll = { [weak self] localRect in
+            self?.startScrolling(on: screen, localRect: localRect)
         }
         editor.onFinish = { [weak self] text in
             self?.endEditing(restore: false)

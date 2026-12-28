@@ -49,7 +49,7 @@ struct ImageWork: @unchecked Sendable {
             return .codes(codes)
         case .pin: return .pin(flat)
         case .finish, .copy, .save: return .png(try flat.png())
-        case .cancel, .undo, .redo: throw CancellationError()
+        case .cancel, .undo, .redo, .record, .scroll: throw CancellationError()
         }
     }
 }
@@ -106,6 +106,18 @@ extension EditorView {
         if (action == .redact || action == .ocr) && textInput != nil { return }
         commitText()
         guard let crop else { return }
+        if action == .record || action == .scroll {
+            guard canRecord else { return }
+            let recording = action == .record
+            let minimum = recording ? RecordingGeometry.minimumSidePoints : ScrollCaptureController.minimumSide
+            guard let normalized = RecordingGeometry.normalizedSourceRect(viewRect(crop), in: bounds.size,
+                                                                          minSide: minimum) else {
+                message(recording ? L10n.Record.areaTooSmall : L10n.Scroll.areaTooSmall)
+                return
+            }
+            (recording ? onRecord : onScroll)?(normalized)
+            return
+        }
         if action == .undo {
             history.undo()
             selected = nil
@@ -172,7 +184,16 @@ extension EditorView {
     private func apply(_ result: WorkResult, action: EditorAction, crop: CGRect) {
         switch result {
         case .pin(let image):
-            let local = convert(viewRect(crop), to: nil)
+            var area = viewRect(crop)
+            if scrollRange != nil {
+                // A pin larger than the screen could not be moved or closed.
+                let safe = bounds.insetBy(dx: 40, dy: 60)
+                let fit = min(1, safe.width / area.width, safe.height / area.height)
+                let size = CGSize(width: area.width * fit, height: area.height * fit)
+                area = CGRect(x: safe.midX - size.width / 2, y: safe.midY - size.height / 2,
+                              width: size.width, height: size.height)
+            }
+            let local = convert(area, to: nil)
             onPin?(image, window?.convertToScreen(local) ?? local)
         case .png(let data):
             // Avoid encoding a second time for Copy followed by Save. Crop and

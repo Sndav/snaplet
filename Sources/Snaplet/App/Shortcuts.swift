@@ -2,13 +2,14 @@ import AppKit
 import Carbon.HIToolbox
 
 enum Command: Int, CaseIterable {
-    case capture = 1, pin, scan, redact, ocr
+    case capture = 1, record = 6, pin = 2, scan = 3, redact = 4, ocr = 5
 
     var global: Bool { self != .redact && self != .ocr }
 
     var title: String {
         switch self {
         case .capture: return L10n.Command.capture
+        case .record: return L10n.Command.record
         case .pin: return L10n.Command.pin
         case .scan: return L10n.Command.scanScreen
         case .redact: return L10n.Command.redact
@@ -19,6 +20,7 @@ enum Command: Int, CaseIterable {
     var symbol: String {
         switch self {
         case .capture: return "viewfinder"
+        case .record: return "record.circle"
         case .pin: return "pin"
         case .scan: return "qrcode.viewfinder"
         case .redact: return "shield.lefthalf.filled"
@@ -29,6 +31,7 @@ enum Command: Int, CaseIterable {
     var standard: Shortcut {
         switch self {
         case .capture: return Shortcut(code: kVK_ANSI_A, modifiers: .option)
+        case .record: return Shortcut(code: kVK_ANSI_R, modifiers: .option)
         case .pin: return Shortcut(code: kVK_ANSI_S, modifiers: .option)
         case .scan: return Shortcut(code: kVK_ANSI_Q, modifiers: .option)
         case .ocr: return Shortcut(code: kVK_ANSI_T, modifiers: [.command, .shift])

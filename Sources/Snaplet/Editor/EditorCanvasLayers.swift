@@ -64,7 +64,7 @@ final class EditorCanvasPipeline {
     private let sizeBadgeLayer = CALayer()
     private let sizeTextLayer = CATextLayer()
 
-    private let imageFrame: CGRect
+    private var imageFrame: CGRect
     private let scale: CGFloat
     private let fixed: Bool
     private let backingScale: CGFloat
@@ -214,6 +214,17 @@ final class EditorCanvasPipeline {
         sizeTextLayer.alignmentMode = .center
         sizeBadgeLayer.addSublayer(sizeTextLayer)
         root.addSublayer(sizeBadgeLayer)
+    }
+
+    /// Scrolls a tall image. Nothing is redrawn, the layers only change position.
+    func moveImage(to frame: CGRect) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        imageFrame = frame
+        baseLayer.frame = frame
+        committedMarksView.frame = frame
+        draftMosaicView.frame = frame
     }
 
     /// Re-renders committed marks only when history or hidden-mark selection changes.

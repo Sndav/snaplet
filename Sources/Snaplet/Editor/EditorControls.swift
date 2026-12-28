@@ -19,7 +19,8 @@ extension EditorView {
     func prewarmToolbar() {
         Task { @MainActor [weak self] in
             guard let self, self.controls == nil else { return }
-            let bar = self.mount(EditorToolbar(box: self.box, preferences: self.preferences, wraps: self.bounds.width < 680))
+            let bar = self.mount(EditorToolbar(box: self.box, preferences: self.preferences,
+                                               wraps: self.bounds.width < 710, canRecord: self.canRecord))
             bar.isHidden = true
             self.controls = bar
         }
@@ -85,7 +86,8 @@ extension EditorView {
         if box.canUndo != history.canUndo { box.canUndo = history.canUndo }
         if box.canRedo != history.canRedo { box.canRedo = history.canRedo }
         if controls == nil {
-            controls = mount(EditorToolbar(box: box, preferences: preferences, wraps: bounds.width < 680))
+            controls = mount(EditorToolbar(box: box, preferences: preferences,
+                                           wraps: bounds.width < 710, canRecord: canRecord))
         }
         guard let controls else { return }
         controls.isHidden = false
@@ -96,8 +98,9 @@ extension EditorView {
         let styleBarHeight: CGFloat = 40
         let hasStyleBar = box.styleTool != nil
         let room = toolbarHeight + (hasStyleBar ? styleBarGap + styleBarHeight : 0)
-        let below = area.maxY + 10 + room <= safe.maxY
-        let above = area.minY - 10 - room >= safe.minY
+        // Next to a scrolling image the toolbar would move along, so it floats instead.
+        let below = scrollRange == nil && area.maxY + 10 + room <= safe.maxY
+        let above = scrollRange == nil && area.minY - 10 - room >= safe.minY
         let y: CGFloat
         if below {
             y = area.maxY + 10
@@ -433,6 +436,8 @@ extension EditorView {
             showTools()
         } else if shortcut == preferences.shortcuts[.pin] {
             act(.pin)
+        } else if canRecord && shortcut == preferences.shortcuts[.record] {
+            act(.record)
         } else if shortcut == preferences.shortcuts[.scan] {
             act(.qr)
         } else if shortcut == preferences.shortcuts[.ocr] {
@@ -475,9 +480,13 @@ extension EditorView {
     override func rightMouseDown(with event: NSEvent) {
         guard crop != nil, !waiting, codes.isEmpty, preview == nil else { return }
         let menu = NSMenu()
-        let actions = [(Command.ocr.title, #selector(ocrFromMenu)),
+        var actions = [(Command.ocr.title, #selector(ocrFromMenu)),
                        (Command.redact.title, #selector(redactFromMenu)),
                        (L10n.Editor.scanQR, #selector(scanFromMenu))]
+        if canRecord {
+            actions.append((L10n.Scroll.action, #selector(scrollFromMenu)))
+            actions.append((L10n.Editor.recordSelection, #selector(recordFromMenu)))
+        }
         for (title, selector) in actions {
             let item = menu.addItem(withTitle: title, action: selector, keyEquivalent: "")
             item.target = self
@@ -488,6 +497,8 @@ extension EditorView {
     @objc private func ocrFromMenu() { act(.ocr) }
     @objc private func redactFromMenu() { act(.redact) }
     @objc private func scanFromMenu() { act(.qr) }
+    @objc private func recordFromMenu() { act(.record) }
+    @objc private func scrollFromMenu() { act(.scroll) }
 
     func closeResults() {
         preview?.removeFromSuperview()

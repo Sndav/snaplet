@@ -17,6 +17,7 @@ struct SettingsPages: View {
             switch page {
             case .general: general
             case .capture: capture
+            case .record: record
             case .pin: pins
             case .ocr: ocr
             case .measure: measure
@@ -202,6 +203,109 @@ struct SettingsPages: View {
         .onAppear { screenAccess = CGPreflightScreenCaptureAccess() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             screenAccess = CGPreflightScreenCaptureAccess()
+        }
+    }
+
+    // MARK: - Record
+
+    private var record: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SettingsCard(title: L10n.Settings.sectionRecordQuality) {
+                SettingsRow(title: L10n.Settings.recordFPS) {
+                    Picker("", selection: $preferences.options.record.fps) {
+                        Text("30 fps").tag(30)
+                        Text("60 fps").tag(60)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                SettingsDivider()
+                SettingsRow(title: L10n.Settings.recordCodec) {
+                    Picker("", selection: $preferences.options.record.codec) {
+                        Text(L10n.Settings.recordCodecH264).tag(RecordCodec.h264)
+                        Text(L10n.Settings.recordCodecHEVC).tag(RecordCodec.hevc)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+
+            SettingsCard(title: L10n.Settings.sectionRecordCapture) {
+                SettingsRow(title: L10n.Settings.recordCursor) {
+                    Toggle("", isOn: $preferences.options.record.includeCursor)
+                        .labelsHidden()
+                }
+                if #available(macOS 15.0, *) {
+                    SettingsDivider()
+                    SettingsRow(title: L10n.Settings.recordClicks) {
+                        Toggle("", isOn: $preferences.options.record.showClicks)
+                            .labelsHidden()
+                            .disabled(!preferences.options.record.includeCursor)
+                    }
+                }
+                SettingsDivider()
+                SettingsRow(title: L10n.Settings.recordAudio,
+                            subtitle: L10n.Settings.recordAudioSub) {
+                    Toggle("", isOn: $preferences.options.record.captureAudio)
+                        .labelsHidden()
+                }
+                SettingsDivider()
+                SettingsRow(title: L10n.Settings.recordCountdown) {
+                    Picker("", selection: $preferences.options.record.countdown) {
+                        Text(L10n.Settings.recordCountdownNone).tag(0)
+                        Text(L10n.Settings.recordCountdownThree).tag(3)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+
+            SettingsCard(title: L10n.Settings.sectionRecordOutput) {
+                SettingsRow(title: L10n.Settings.recordFolder,
+                            subtitle: preferences.options.record.displayDirectoryPath) {
+                    HStack(spacing: 6) {
+                        Button(L10n.Settings.recordChangeFolder) {
+                            chooseRecordFolder()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        GlassToolbarButton(accentHover: true, width: 26, height: 26, cornerRadius: 7,
+                                           tooltip: L10n.Settings.recordOpenFolder) {
+                            let url = preferences.options.record.resolvedDirectoryURL
+                            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+                            NSWorkspace.shared.open(url)
+                        } label: {
+                            Image(systemName: "folder")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                    }
+                }
+                SettingsDivider()
+                SettingsRow(title: L10n.Settings.recordFinishAction) {
+                    Picker("", selection: $preferences.options.record.finishAction) {
+                        Text(L10n.Settings.recordFinishPreview).tag(RecordFinishAction.preview)
+                        Text(L10n.Settings.recordFinishReveal).tag(RecordFinishAction.reveal)
+                        Text(L10n.Settings.recordFinishAsk).tag(RecordFinishAction.ask)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+        }
+    }
+
+    private func chooseRecordFolder() {
+        let panel = NSOpenPanel()
+        panel.title = L10n.Record.chooseFolder
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = preferences.options.record.resolvedDirectoryURL
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            preferences.options.record.saveDirectoryPath = url.path
         }
     }
 

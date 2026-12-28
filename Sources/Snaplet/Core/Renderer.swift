@@ -47,9 +47,12 @@ private final class ParallelPNGStrip: @unchecked Sendable {
 extension CGImage {
     var pixelBounds: CGRect { CGRect(x: 0, y: 0, width: width, height: height) }
 
+    static let maximumSide = 16_384
+    static let maximumPixels = 40_000_000
+
     static func validate(width: Int, height: Int) throws {
         guard width > 0, height > 0 else { throw PictureError.unreadable }
-        guard width <= 16_384, height <= 16_384, width * height <= 40_000_000 else {
+        guard width <= maximumSide, height <= maximumSide, width * height <= maximumPixels else {
             throw PictureError.tooLarge
         }
     }

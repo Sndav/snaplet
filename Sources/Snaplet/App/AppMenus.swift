@@ -2,12 +2,34 @@ import AppKit
 
 extension Application {
     func setupStatusBar() {
-        status.button?.image = NSImage(systemSymbolName: "viewfinder", accessibilityDescription: L10n.App.name)
-        status.button?.image?.isTemplate = true
-        status.button?.toolTip = L10n.App.statusTooltip
+        updateStatusBarAppearance()
         status.button?.target = self
         status.button?.action = #selector(clickStatus(_:))
         status.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+    }
+
+    func updateStatusBarAppearance() {
+        switch recorder.state {
+        case .recording:
+            let config = NSImage.SymbolConfiguration(paletteColors: [.systemRed])
+            let image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: L10n.Record.stop)?
+                .withSymbolConfiguration(config)
+            image?.isTemplate = false
+            status.button?.image = image
+            status.button?.toolTip = L10n.App.statusRecordingTooltip
+        case .paused:
+            let config = NSImage.SymbolConfiguration(paletteColors: [.systemOrange])
+            let image = NSImage(systemSymbolName: "pause.circle.fill", accessibilityDescription: L10n.Record.pausedBadge)?
+                .withSymbolConfiguration(config)
+            image?.isTemplate = false
+            status.button?.image = image
+            status.button?.toolTip = L10n.App.statusPausedTooltip
+        default:
+            let image = NSImage(systemSymbolName: "viewfinder", accessibilityDescription: L10n.App.name)
+            image?.isTemplate = true
+            status.button?.image = image
+            status.button?.toolTip = L10n.App.statusTooltip
+        }
     }
 
     @objc func clickStatus(_ sender: NSStatusBarButton) {
@@ -18,6 +40,10 @@ extension Application {
             menuNeedsUpdate(menu)
             let bottom = sender.isFlipped ? sender.bounds.maxY : sender.bounds.minY
             menu.popUp(positioning: nil, at: CGPoint(x: 0, y: bottom), in: sender)
+        } else if recorder.state == .recording || recorder.state == .paused {
+            recorder.stopRecording()
+        } else if recorder.isBusy {
+            recorder.discardRecording()
         } else {
             perform(.capture)
         }
@@ -64,10 +90,33 @@ extension Application {
             }
             return item
         }
-        let capture = add(Command.capture.title, #selector(captureFromMenu), symbol: Command.capture.symbol)
-        if let shortcut = preferences.shortcuts[.capture], let letter = Shortcut.letters[shortcut.code] {
-            capture.keyEquivalent = letter.lowercased()
-            capture.keyEquivalentModifierMask = shortcut.modifiers
+        if recorder.state == .recording || recorder.state == .paused {
+            let stop = add(L10n.Record.stop, #selector(stopRecordingFromMenu), symbol: "stop.circle.fill")
+            if let shortcut = preferences.shortcuts[.record], let letter = Shortcut.letters[shortcut.code] {
+                stop.keyEquivalent = letter.lowercased()
+                stop.keyEquivalentModifierMask = shortcut.modifiers
+            }
+            let isPaused = recorder.state == .paused
+            _ = add(isPaused ? L10n.Record.resume : L10n.Record.pause,
+                    #selector(togglePauseRecordingFromMenu),
+                    symbol: isPaused ? "play.circle" : "pause.circle")
+            _ = add(L10n.Record.discard, #selector(discardRecordingFromMenu), symbol: "trash")
+            menu.addItem(.separator())
+        } else if scroller.isBusy {
+            _ = add(L10n.Scroll.finish, #selector(finishScrollFromMenu), symbol: "checkmark.circle")
+            _ = add(L10n.Scroll.cancel, #selector(cancelScrollFromMenu), symbol: "xmark.circle")
+            menu.addItem(.separator())
+        } else {
+            let capture = add(Command.capture.title, #selector(captureFromMenu), symbol: Command.capture.symbol)
+            if let shortcut = preferences.shortcuts[.capture], let letter = Shortcut.letters[shortcut.code] {
+                capture.keyEquivalent = letter.lowercased()
+                capture.keyEquivalentModifierMask = shortcut.modifiers
+            }
+            let record = add(Command.record.title, #selector(recordFromMenu), symbol: Command.record.symbol)
+            if let shortcut = preferences.shortcuts[.record], let letter = Shortcut.letters[shortcut.code] {
+                record.keyEquivalent = letter.lowercased()
+                record.keyEquivalentModifierMask = shortcut.modifiers
+            }
         }
         _ = add(L10n.App.openImage, #selector(openFile), symbol: "folder", key: "o")
         if !pins.isEmpty {
@@ -79,6 +128,12 @@ extension Application {
     }
 
     @objc func captureFromMenu() { perform(.capture, fromMenu: true) }
+    @objc func recordFromMenu() { perform(.record, fromMenu: true) }
+    @objc func stopRecordingFromMenu() { recorder.stopRecording() }
+    @objc func togglePauseRecordingFromMenu() { recorder.togglePause() }
+    @objc func discardRecordingFromMenu() { recorder.discardRecording() }
+    @objc func finishScrollFromMenu() { scroller.finish() }
+    @objc func cancelScrollFromMenu() { scroller.cancel() }
     @objc func openSettings() { showSettings(.general) }
     @objc func quitApp() { NSApp.terminate(nil) }
 
@@ -87,7 +142,7 @@ extension Application {
     }
 
     @objc func openFile() {
-        guard editors.isEmpty, capturing == nil else { return }
+        guard isIdle else { return }
         activateApp()
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.png, .jpeg, .tiff, .heic, .webP, .bmp, .gif]

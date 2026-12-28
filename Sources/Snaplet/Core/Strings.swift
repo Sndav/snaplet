@@ -8,6 +8,8 @@ enum L10n {
         static var name: String { localized("Snaplet 拾屏", "Snaplet") }
         static var tagline: String { localized("随手一截，随处可贴。", "Capture once. Pin anywhere.") }
         static var statusTooltip: String { localized("Snaplet · 左键截图，右键菜单", "Snaplet · Click to capture, right-click for menu") }
+        static var statusRecordingTooltip: String { localized("Snaplet 正在录屏 · 左键停止，右键控制", "Snaplet Recording · Click to stop, right-click for controls") }
+        static var statusPausedTooltip: String { localized("Snaplet 已暂停录屏 · 左键停止，右键控制", "Snaplet Recording Paused · Click to stop, right-click for controls") }
         static var settingsTitle: String { localized("Snaplet 设置", "Snaplet Settings") }
         static var openImage: String { localized("打开图片…", "Open Image…") }
         static var settingsMenu: String { localized("设置…", "Settings…") }
@@ -42,6 +44,7 @@ enum L10n {
     // MARK: - Commands & Tools
     enum Command {
         static var capture: String { localized("开始截图", "Capture") }
+        static var record: String { localized("录制视频", "Record Video") }
         static var pin: String { localized("贴到桌面", "Pin to Screen") }
         static var scanScreen: String { localized("全屏扫二维码", "Scan Screen QR") }
         static var redact: String { localized("一键打码", "Smart Redact") }
@@ -65,6 +68,7 @@ enum L10n {
         static var undoTip: String { localized("撤销  ⌘Z", "Undo  ⌘Z") }
         static var redoTip: String { localized("重做  ⇧⌘Z", "Redo  ⇧⌘Z") }
         static var scanQR: String { localized("识别二维码", "Scan QR") }
+        static var recordSelection: String { localized("录制该区域", "Record Region") }
         static var save: String { localized("保存", "Save") }
         static var saveTip: String { localized("保存 PNG  ⌘S", "Save PNG  ⌘S") }
         static var copy: String { localized("复制", "Copy") }
@@ -128,10 +132,72 @@ enum L10n {
         static var save: String { localized("保存为 PNG…", "Save as PNG…") }
     }
 
+    // MARK: - Screen Recording
+    enum Record {
+        static var selectHint: String { localized("拖动框选录屏区域，或单击窗口 · 按 Esc 退出", "Drag to select recording region or click a window · Esc to cancel") }
+        static var start: String { localized("开始录制", "Record") }
+        static var startTip: String { localized("开始录制  ↩", "Start Recording  ↩") }
+        static var stop: String { localized("停止录制", "Stop Recording") }
+        static func stopTip(_ key: String?) -> String {
+            if let key { return localized("停止并保存  \(key)", "Stop & Save  \(key)") }
+            return localized("停止并保存", "Stop & Save")
+        }
+        static var pause: String { localized("暂停录制", "Pause") }
+        static var resume: String { localized("继续录制", "Resume") }
+        static var discard: String { localized("取消录制", "Discard Recording") }
+        static var discardTip: String { localized("取消并丢弃录制", "Discard Recording") }
+        static var pausedBadge: String { localized("已暂停", "Paused") }
+        static var audioOnTip: String { localized("系统声音：开启", "System Audio: On") }
+        static var audioOffTip: String { localized("系统声音：关闭", "System Audio: Off") }
+        static var cursorOnTip: String { localized("鼠标指针：显示", "Mouse Pointer: Shown") }
+        static var cursorOffTip: String { localized("鼠标指针：隐藏", "Mouse Pointer: Hidden") }
+        static func fpsTip(_ fps: Int) -> String { localized("帧率：\(fps) fps（点击切换）", "Frame Rate: \(fps) fps (Click to toggle)") }
+        static func countdownTip(_ seconds: Int) -> String {
+            seconds > 0
+                ? localized("倒计时：\(seconds) 秒（点击关闭）", "Countdown: \(seconds)s (Click to turn off)")
+                : localized("倒计时：无（点击设为 3 秒）", "Countdown: Off (Click for 3s)")
+        }
+        static var alreadyRecording: String { localized("正在录屏中，请先停止当前录制", "Recording in progress. Stop it first.") }
+        static var discarded: String { localized("已取消录制", "Recording discarded") }
+        static var tooShort: String { localized("录制时间过短，未生成视频", "Recording too short; no video saved") }
+        static var savedVideo: String { localized("视频已保存", "Video saved") }
+        static var copiedVideo: String { localized("已复制视频文件", "Video file copied") }
+        static var trashedVideo: String { localized("已移到废纸篓", "Moved to Trash") }
+        static func failed(_ reason: String) -> String { localized("录屏失败 · \(reason)", "Recording failed · \(reason)") }
+        static var previewTitle: String { localized("录屏已完成", "Recording Saved") }
+        static var revealInFinder: String { localized("在访达中显示", "Show in Finder") }
+        static var copyFile: String { localized("复制视频", "Copy Video") }
+        static var copyFileTip: String { localized("复制视频文件  ⌘C", "Copy Video File  ⌘C") }
+        static var saveAs: String { localized("另存为…", "Save As…") }
+        static var saveAsTip: String { localized("另存为 MP4  ⌘S", "Save As MP4  ⌘S") }
+        static var moveToTrash: String { localized("移到废纸篓", "Move to Trash") }
+        static var playPause: String { localized("播放 / 暂停", "Play / Pause") }
+        static var muteToggle: String { localized("静音 / 取消静音", "Mute / Unmute") }
+        static var closePreview: String { localized("关闭预览  Esc", "Close Preview  Esc") }
+        static var chooseFolder: String { localized("选择录屏保存文件夹", "Choose Recording Save Folder") }
+        static var areaTooSmall: String { localized("录屏区域过小，请至少框选 16 × 16 pt", "Selection too small (minimum 16 × 16 pt)") }
+    }
+
+    // MARK: - Long Screenshot
+    enum Scroll {
+        static var action: String { localized("长截图", "Long Screenshot") }
+        static var actionTip: String { localized("长截图（手动滚动，自动拼接）", "Long Screenshot (scroll to stitch)") }
+        static var hint: String { localized("滚动页面，自动拼接", "Scroll to extend the image") }
+        static var lost: String { localized("滚得太快了，往回滚一点", "Too fast. Scroll back a little") }
+        static var finish: String { localized("完成长截图", "Finish Long Screenshot") }
+        static var finishTip: String { localized("完成并打开编辑", "Finish & Edit") }
+        static var cancel: String { localized("取消长截图", "Cancel Long Screenshot") }
+        static var areaTooSmall: String { localized("长截图区域过小，请至少框选 80 × 80 pt", "Selection too small (minimum 80 × 80 pt)") }
+        static func full(_ height: Int) -> String {
+            localized("已达到长度上限（\(height) px），自动完成", "Reached the length limit (\(height) px)")
+        }
+    }
+
     // MARK: - Settings
     enum Settings {
         static var pageGeneral: String { localized("通用", "General") }
         static var pageCapture: String { localized("截图", "Capture") }
+        static var pageRecord: String { localized("录屏", "Record") }
         static var pagePin: String { localized("贴图", "Pins") }
         static var pageOCR: String { "OCR" }
         static var pageMeasure: String { localized("测量", "Measure") }
@@ -177,6 +243,28 @@ enum L10n {
         static var detectWindowsSub: String { localized("单击即可直接选中当前窗口", "Click once to capture the hovered window") }
         static var showCursor: String { localized("包含鼠标指针", "Include Mouse Pointer") }
         static var dimming: String { localized("选区外压暗", "Backdrop Dimming") }
+
+        static var sectionRecordQuality: String { localized("视频质量", "Video Quality") }
+        static var recordFPS: String { localized("录制帧率", "Frame Rate") }
+        static var recordCodec: String { localized("视频编码", "Video Codec") }
+        static var recordCodecH264: String { localized("H.264（通用兼容）", "H.264 (Compatible)") }
+        static var recordCodecHEVC: String { localized("HEVC（体积更小）", "HEVC (Smaller Files)") }
+        static var sectionRecordCapture: String { localized("画面与声音", "Capture & Audio") }
+        static var recordCursor: String { localized("显示鼠标指针", "Show Mouse Pointer") }
+        static var recordClicks: String { localized("高亮鼠标点击", "Highlight Mouse Clicks") }
+        static var recordAudio: String { localized("录制系统声音", "Capture System Audio") }
+        static var recordAudioSub: String { localized("采集桌面与正在播放的应用音频", "Records desktop and app audio") }
+        static var recordCountdown: String { localized("开始前倒计时", "Start Countdown") }
+        static var recordCountdownNone: String { localized("无", "None") }
+        static var recordCountdownThree: String { localized("3 秒", "3 Seconds") }
+        static var sectionRecordOutput: String { localized("输出与保存", "Output & Saving") }
+        static var recordFolder: String { localized("默认保存位置", "Save Location") }
+        static var recordChangeFolder: String { localized("更改…", "Change…") }
+        static var recordOpenFolder: String { localized("打开目录", "Open Folder") }
+        static var recordFinishAction: String { localized("停止录制后", "After Recording") }
+        static var recordFinishPreview: String { localized("保存并显示预览卡片", "Save & Show Preview Card") }
+        static var recordFinishReveal: String { localized("保存并在访达中显示", "Save & Reveal in Finder") }
+        static var recordFinishAsk: String { localized("每次询问保存位置", "Ask Where to Save") }
 
         static var sectionPinAppearance: String { localized("贴图外观", "Pin Appearance") }
         static var pinShadow: String { localized("窗口阴影", "Window Shadow") }
@@ -238,6 +326,9 @@ enum L10n {
     // MARK: - Errors & Shortcut Warnings
     enum Errors {
         static var missingDisplay: String { localized("显示器已断开，请重新截图。", "Display disconnected. Please try again.") }
+        static var recordMissingDisplay: String { localized("未找到目标显示器，无法开始录屏。", "Target display unavailable for recording.") }
+        static var recordStartFailed: String { localized("无法初始化视频编码器，请重试。", "Could not initialize video encoder. Try again.") }
+        static var recordFinishFailed: String { localized("视频写入失败，请检查磁盘空间与目录权限。", "Could not finish writing video. Check disk space and folder permissions.") }
         static var captureDenied: String { localized("请在系统设置中允许 Snaplet 录制屏幕。", "Allow Snaplet to capture the screen in System Settings.") }
         static var imageTooLarge: String { localized("图片尺寸超限（单边不超过 16384 px，总像素不超过 4000 万）。", "Image exceeds limits (max 16,384 px per side, 40 MP total).") }
         static var imageUnreadable: String { localized("无法读取图片，请检查文件格式是否完整。", "Could not read image. Check its format and integrity.") }

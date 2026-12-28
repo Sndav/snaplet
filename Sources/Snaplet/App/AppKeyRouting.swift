@@ -8,8 +8,9 @@ extension Application {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
             guard let self else { return event }
             if event.type == .keyUp {
-                if event.keyCode == kVK_Space, let editor = self.activeEditor() {
-                    editor.spaceHeld = false
+                if event.keyCode == kVK_Space {
+                    self.activeEditor()?.spaceHeld = false
+                    self.recorder.activeSelectionView()?.spaceHeld = false
                 }
                 return event
             }
@@ -30,6 +31,18 @@ extension Application {
                     editor.handleEscape()
                     return nil
                 }
+                if self.recorder.state == .selecting || self.recorder.state == .countdown {
+                    self.recorder.handleEscapeDuringSession()
+                    return nil
+                }
+                if self.scroller.isBusy {
+                    self.scroller.cancel()
+                    return nil
+                }
+                if self.recorder.previewPanel?.isKeyWindow == true {
+                    self.recorder.closePreview()
+                    return nil
+                }
                 if let pinPanel = self.pins.values.first(where: { $0.isKeyWindow }),
                    let pinView = pinPanel.contentView as? PinView {
                     pinView.close?()
@@ -44,6 +57,13 @@ extension Application {
                self.editors.contains(where: { $0 === event.window }),
                editor.textInput == nil {
                 if editor.handleKey(event) { return nil }
+            }
+            if let selectionView = self.recorder.activeSelectionView(),
+               self.recorder.selectionPanels.contains(where: { $0 === event.window }) {
+                if selectionView.handleKey(event) { return nil }
+            }
+            if self.recorder.handlePreviewKey(event) {
+                return nil
             }
             return event
         }
@@ -63,6 +83,14 @@ extension Application {
     func handleGlobalEscape() {
         if let savePanel = NSApp.windows.first(where: { $0 is NSSavePanel && $0.isVisible }) as? NSSavePanel {
             savePanel.cancel(nil)
+            return
+        }
+        if recorder.state == .selecting || recorder.state == .countdown {
+            recorder.handleEscapeDuringSession()
+            return
+        }
+        if scroller.isBusy {
+            scroller.cancel()
             return
         }
         activeEditor()?.handleEscape()

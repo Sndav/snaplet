@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum EditorAction {
-    case undo, redo, pin, save, copy, cancel, finish, redact, qr, ocr
+    case undo, redo, pin, record, scroll, save, copy, cancel, finish, redact, qr, ocr
 }
 
 @MainActor
@@ -25,6 +25,7 @@ struct EditorToolbar: View {
     @ObservedObject var box: Toolbox
     let preferences: Preferences
     var wraps: Bool
+    var canRecord: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -98,7 +99,42 @@ struct EditorToolbar: View {
             commandIcon(.scan, help: L10n.Editor.scanQR, action: .qr)
             commandIcon(.redact, help: Command.redact.title, action: .redact)
             commandIcon(.pin, help: Command.pin.title, action: .pin)
+            if canRecord {
+                scrollIcon
+                recordIcon
+            }
         }
+    }
+
+    private var scrollIcon: some View {
+        GlassToolbarButton(
+            accentHover: true,
+            tooltip: L10n.Scroll.actionTip,
+            onHoverTip: { box.hoverTip?($0) }
+        ) {
+            box.action?(.scroll)
+        } label: {
+            Image(systemName: ScrollCaptureController.symbol).font(.system(size: 14.5, weight: .medium))
+        }
+        .accessibilityLabel(L10n.Scroll.action)
+    }
+
+    private var recordIcon: some View {
+        let hint = [L10n.Editor.recordSelection, preferences.shortcuts[.record]?.label]
+            .compactMap { $0 }
+            .joined(separator: "  ")
+        return GlassToolbarButton(
+            destructive: true,
+            tooltip: hint,
+            onHoverTip: { box.hoverTip?($0) }
+        ) {
+            box.action?(.record)
+        } label: {
+            Image(systemName: Command.record.symbol)
+                .font(.system(size: 14.5, weight: .medium))
+                .foregroundStyle(Color(nsColor: NSColor(rgb: 0xFF3B30)))
+        }
+        .accessibilityLabel(L10n.Editor.recordSelection)
     }
 
     private var outputGroup: some View {

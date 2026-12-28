@@ -1,12 +1,13 @@
 import SwiftUI
 
 enum SettingsPage: CaseIterable {
-    case general, capture, pin, ocr, measure, keys, privacy, about
+    case general, capture, record, pin, ocr, measure, keys, privacy, about
 
     var title: String {
         switch self {
         case .general: return L10n.Settings.pageGeneral
         case .capture: return L10n.Settings.pageCapture
+        case .record: return L10n.Settings.pageRecord
         case .pin: return L10n.Settings.pagePin
         case .ocr: return L10n.Settings.pageOCR
         case .measure: return L10n.Settings.pageMeasure
@@ -20,6 +21,7 @@ enum SettingsPage: CaseIterable {
         switch self {
         case .general: return "gearshape.fill"
         case .capture: return "viewfinder"
+        case .record: return "record.circle.fill"
         case .pin: return "pin.fill"
         case .ocr: return "text.viewfinder"
         case .measure: return "ruler.fill"
@@ -33,6 +35,7 @@ enum SettingsPage: CaseIterable {
         switch self {
         case .general: return Color(nsColor: NSColor(rgb: 0x6E7781))
         case .capture: return Color.snapBlue
+        case .record: return Color(nsColor: NSColor(rgb: 0xFF3B30))
         case .pin: return Color(nsColor: NSColor(rgb: 0xF59E0B))
         case .ocr: return Color(nsColor: NSColor(rgb: 0x5856D6))
         case .measure: return Color(nsColor: NSColor(rgb: 0x0EA5E9))
