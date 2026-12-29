@@ -129,10 +129,9 @@ func checkScrolling() async throws {
         ("large", Array(stride(from: 0, through: 1500, by: 300))),
         ("uneven", [0, 1, 2, 5, 40, 41, 160, 163, 400, 640, 641, 900])
     ]
-    var parts: [@Sendable () throws -> Void] = steps.map { name, offsets in
-        { try checkExactScrolling(page, name, offsets) }
-    }
-    parts += [7, 60, 110, 200].map { step in { try checkStickyBars(page, step: step) } }
+    var parts: [@Sendable () throws -> Void] = []
+    for (name, offsets) in steps { parts.append { try checkExactScrolling(page, name, offsets) } }
+    for step in [7, 60, 110, 200] { parts.append { try checkStickyBars(page, step: step) } }
     parts += [
         { try checkScrollDirections(page) }, { try checkStickyBarsUpward(page) }, { try checkSidebar(page) },
         { try checkLostPosition(page) }, { try checkOverscroll(page) }, { try checkRepeatingRows() },

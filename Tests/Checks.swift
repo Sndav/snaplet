@@ -601,7 +601,8 @@ func checkLongRecognition() throws {
     NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
     var secrets: [CGRect] = []
     let font = NSFont.systemFont(ofSize: 26)
-    for (index, cut) in strips.flatMap({ [$0.minY, $0.maxY] }).filter({ $0 > 0 && $0 < 9000 }).sorted().enumerated() {
+    let edges: [CGFloat] = strips.flatMap { [$0.minY, $0.maxY] }
+    for (index, cut) in edges.filter({ $0 > 0 && $0 < 9000 }).sorted().enumerated() {
         let text = NSAttributedString(string: "1380013\(8000 + index)", attributes: [.font: font])
         let size = text.size()
         let rect = CGRect(x: 60, y: cut - size.height / 2, width: size.width, height: size.height)

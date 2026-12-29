@@ -217,9 +217,9 @@ struct Watermark {
     /// The places inside a line, row by row along the text, from its centre.
     private static func offsets(_ size: CGSize, angle: CGFloat) -> [CGPoint] {
         let step: CGFloat = size.height > 30 ? 2 : 1
-        return stride(from: -size.height / 2, to: size.height / 2, by: step).flatMap { y in
-            stride(from: -size.width / 2, to: size.width / 2, by: step).map { CGPoint(x: $0, y: y).turned(by: angle) }
-        }
+        let columns = Array(stride(from: -size.width / 2, to: size.width / 2, by: step))
+        let rows = Array(stride(from: -size.height / 2, to: size.height / 2, by: step))
+        return rows.flatMap { y in columns.map { x in CGPoint(x: x, y: y).turned(by: angle) } }
     }
 
     private static func samples(_ size: CGSize, at center: CGPoint, angle: CGFloat, pixels: Luminance) -> [UInt8?] {
@@ -229,7 +229,13 @@ struct Watermark {
     private static func background(of samples: [UInt8?]) -> Int {
         var counts = [Int](repeating: 0, count: 258)
         for case let value? in samples { counts[Int(value) + 1] += 1 }
-        return (1...256).max { counts[$0 - 1] + counts[$0] * 2 + counts[$0 + 1] < counts[$1 - 1] + counts[$1] * 2 + counts[$1 + 1] }! - 1
+        // Older compilers give up on this sum when it is written inside the comparison.
+        func weight(_ index: Int) -> Int {
+            let neighbors: Int = counts[index - 1] + counts[index + 1]
+            return neighbors + counts[index] * 2
+        }
+        let commonest: Int = (1...256).max { weight($0) < weight($1) }!
+        return commonest - 1
     }
 
     /// Whether the strokes differ from their background by less than `limit`
