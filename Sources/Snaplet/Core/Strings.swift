@@ -112,6 +112,12 @@ enum L10n {
         static func redactedCount(_ count: Int) -> String {
             localized("已遮挡 \(count) 处 · 分享前请复核", "Redacted \(count) · Review before sharing")
         }
+        static func redactedWatermark(_ count: Int, copies: Int) -> String {
+            count == 0
+                ? localized("已遮挡 \(copies) 处水印 · 分享前请复核", "Redacted \(copies) watermark copies · Review before sharing")
+                : localized("已遮挡 \(count) 处敏感信息、\(copies) 处水印 · 分享前请复核",
+                            "Redacted \(count) and \(copies) watermark copies · Review before sharing")
+        }
         static var noTextFound: String { localized("未识别到文字", "No text detected") }
         static var noQRFound: String { localized("未检测到二维码，可重新框选或按 Esc 退出", "No QR code detected. Select again or press Esc.") }
         static func multipleQRsFound(_ count: Int) -> String {
@@ -339,11 +345,16 @@ enum L10n {
 
     // MARK: - Privacy Kinds
     enum Privacy {
-        static var phone: String { localized("手机号", "Mobile Number") }
+        static var phone: String { localized("电话号码", "Phone Number") }
         static var email: String { localized("邮箱地址", "Email Address") }
-        static var identity: String { localized("身份证号", "Chinese ID Number") }
+        static var name: String { localized("姓名", "Name") }
+        static var address: String { localized("地址", "Address") }
+        static var identity: String { localized("证件与车牌号", "ID, Passport & Plate") }
         static var card: String { localized("银行卡号", "Bank Card Number") }
+        static var secret: String { localized("密码、密钥与验证码", "Passwords, Keys & Codes") }
+        static var ip: String { localized("IP 地址", "IP Address") }
         static var qr: String { localized("二维码", "QR Code") }
+        static var watermark: String { localized("屏幕水印", "Screen Watermark") }
     }
 
     // MARK: - Errors & Shortcut Warnings

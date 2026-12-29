@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 enum WorkResult {
     case pin(CGImage)
     case png(Data)
-    case masks([CGRect])
+    case masks(Recognition.Redaction)
     case codes([CodeResult])
     case text(String)
 }
@@ -39,7 +39,8 @@ struct ImageWork: @unchecked Sendable {
         switch action {
         case .redact:
             let masks = try Recognition.masks(in: flat, kinds: kinds)
-            return .masks(masks.map { $0.offsetBy(dx: crop.minX, dy: crop.minY) })
+            let move = { (region: Region) in region.offsetBy(dx: crop.minX, dy: crop.minY) }
+            return .masks(Recognition.Redaction(content: masks.content.map(move), watermark: masks.watermark.map(move)))
         case .ocr:
             return .text(try Recognition.text(in: flat, options: textOptions))
         case .qr:
@@ -225,11 +226,16 @@ extension EditorView {
                 }
             }
         case .masks(let areas):
-            if areas.isEmpty {
+            if areas.all.isEmpty {
                 message(L10n.Status.noSensitiveMatches)
             } else {
-                history.commit(history.marks + areas.map(Mark.mask))
-                message(L10n.Status.redactedCount(areas.count))
+                // Watermark blocks may cover content. As a step of their own they
+                // can be undone while everything else stays hidden.
+                for part in [areas.content, areas.watermark] where !part.isEmpty {
+                    history.commit(history.marks + part.map(Mark.mask))
+                }
+                message(areas.watermark.isEmpty ? L10n.Status.redactedCount(areas.content.count)
+                    : L10n.Status.redactedWatermark(areas.content.count, copies: areas.watermark.count))
             }
             choose(.mask)
         case .text(let result):

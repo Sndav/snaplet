@@ -9,6 +9,13 @@ extension CGPoint {
         hypot(x - other.x, y - other.y)
     }
 
+    /// Clockwise on screen, because y grows downwards.
+    func turned(by angle: CGFloat, around center: CGPoint = .zero) -> CGPoint {
+        guard angle != 0 else { return self }
+        let dx = x - center.x, dy = y - center.y
+        return CGPoint(x: center.x + dx * cos(angle) - dy * sin(angle), y: center.y + dx * sin(angle) + dy * cos(angle))
+    }
+
     func clamped(to bounds: CGRect) -> CGPoint {
         CGPoint(x: min(max(x, bounds.minX), bounds.maxX),
                 y: min(max(y, bounds.minY), bounds.maxY))
@@ -29,6 +36,83 @@ extension CGRect {
         let x = max(bounds.minX, min(minX, bounds.maxX - width))
         let y = max(bounds.minY, min(minY, bounds.maxY - height))
         return CGRect(x: x, y: y, width: width, height: height)
+    }
+}
+
+/// A rectangle turned around its centre, for text in tilted pictures.
+struct Region: Equatable {
+    var rect: CGRect
+    /// Clockwise, in radians, from more than -90° to 90°.
+    var angle: CGFloat
+
+    init(_ rect: CGRect, angle: CGFloat = 0) {
+        // Upside down is the same rectangle, and on its side needs no angle.
+        let half = (angle / .pi).rounded()
+        var angle = angle - half * .pi
+        var rect = rect
+        if abs(abs(angle) - .pi / 2) < 0.005 {
+            rect = CGRect(x: rect.midX - rect.height / 2, y: rect.midY - rect.width / 2, width: rect.height, height: rect.width)
+            angle = 0
+        }
+        self.rect = rect
+        self.angle = abs(angle) < 0.005 ? 0 : angle
+    }
+
+    var center: CGPoint { CGPoint(x: rect.midX, y: rect.midY) }
+
+    var corners: [CGPoint] {
+        [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
+         CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY)].map { $0.turned(by: angle, around: center) }
+    }
+
+    var bounds: CGRect {
+        guard angle != 0 else { return rect }
+        let corners = corners
+        let xs = corners.map(\.x), ys = corners.map(\.y)
+        return CGRect(from: CGPoint(x: xs.min()!, y: ys.min()!), to: CGPoint(x: xs.max()!, y: ys.max()!))
+    }
+
+    var path: CGPath {
+        let path = CGMutablePath()
+        path.addLines(between: corners)
+        path.closeSubpath()
+        return path
+    }
+
+    /// The same point for the rectangle before it is turned.
+    func level(_ point: CGPoint) -> CGPoint {
+        point.turned(by: -angle, around: center)
+    }
+
+    func contains(_ point: CGPoint) -> Bool {
+        rect.contains(level(point))
+    }
+
+    func contains(_ other: CGRect) -> Bool {
+        Region(other).corners.allSatisfy { rect.insetBy(dx: -0.01, dy: -0.01).contains(level($0)) }
+    }
+
+    func offsetBy(dx: CGFloat, dy: CGFloat) -> Region {
+        var result = self
+        result.rect = rect.offsetBy(dx: dx, dy: dy)
+        return result
+    }
+
+    func expanded(_ margin: CGFloat) -> Region {
+        var result = self
+        result.rect = rect.expanded(margin)
+        return result
+    }
+
+    /// Moves some edges and keeps the opposite ones where they are on screen.
+    func resized(_ edges: Edges, to point: CGPoint, inside limit: CGRect) -> Region {
+        guard angle != 0 else { return Region(edges.resized(rect, to: point, inside: limit)) }
+        let changed = edges.resized(rect, to: level(point.clamped(to: limit)), inside: .infinite)
+        let middle = CGPoint(x: changed.midX, y: changed.midY).turned(by: angle, around: center)
+        var result = self
+        result.rect = CGRect(x: middle.x - changed.width / 2, y: middle.y - changed.height / 2,
+                             width: changed.width, height: changed.height)
+        return result
     }
 }
 
@@ -138,6 +222,8 @@ struct Mark: Identifiable {
     var text = ""
     private(set) var path: CGMutablePath?
     var automatic = false
+    /// Only masks are turned, see `Region`.
+    private(set) var angle: CGFloat = 0
 
     init(_ tool: Tool, _ style: Style, at point: CGPoint) {
         self.tool = tool
@@ -153,10 +239,24 @@ struct Mark: Identifiable {
     }
 
     static func mask(_ rect: CGRect) -> Mark {
-        var mark = Mark(.mask, Style(), at: rect.origin)
-        mark.end = CGPoint(x: rect.maxX, y: rect.maxY)
+        mask(Region(rect))
+    }
+
+    static func mask(_ region: Region) -> Mark {
+        var mark = Mark(.mask, Style(), at: region.rect.origin)
+        mark.region = region
         mark.automatic = true
         return mark
+    }
+
+    /// The shape of a box, with its angle.
+    var region: Region {
+        get { Region(box, angle: angle) }
+        set {
+            start = newValue.rect.origin
+            end = CGPoint(x: newValue.rect.maxX, y: newValue.rect.maxY)
+            angle = newValue.angle
+        }
     }
 
     // Paths are appended only while drafting. Committed paths are immutable
@@ -189,7 +289,7 @@ struct Mark: Identifiable {
         switch tool {
         case .arrow: return box.expanded(style.width * 5)
         case .mosaic where style.brush: return box.expanded(style.brushWidth / 2 + 1)
-        case .mask, .mosaic: return box.integral
+        case .mask, .mosaic: return region.bounds.integral
         default: return box.expanded(style.width / 2 + 1)
         }
     }
@@ -251,7 +351,7 @@ struct Mark: Identifiable {
             let path = CGPath(ellipseIn: box, transform: nil)
             return path.copy(strokingWithWidth: band, lineCap: .round, lineJoin: .round, miterLimit: 1).contains(point)
         default:
-            return box.expanded(hitTol).contains(point)
+            return region.expanded(hitTol).contains(point)
         }
     }
 }

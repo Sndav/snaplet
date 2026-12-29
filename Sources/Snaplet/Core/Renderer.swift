@@ -674,8 +674,13 @@ final class Renderer {
         context.saveGState()
         context.setShouldAntialias(false)
         context.setFillColor(NSColor.ink.cgColor)
-        for mark in marks where mark.tool == .mask && mark.box.intersects(dirty) {
-            context.fill(mark.box.integral)
+        for mark in marks where mark.tool == .mask && mark.paintBounds.intersects(dirty) {
+            if mark.angle == 0 {
+                context.fill(mark.box.integral)
+            } else {
+                context.addPath(mark.region.path)
+                context.fillPath()
+            }
         }
         context.restoreGState()
     }

@@ -299,7 +299,7 @@ final class EditorView: NSView, NSTextViewDelegate {
 
     private func hitMark(at point: CGPoint) -> Mark? {
         let marks = history.marks.reversed()
-        if let mask = marks.first(where: { $0.tool == .mask && $0.box.expanded(5 / scale).contains(point) }) {
+        if let mask = marks.first(where: { $0.tool == .mask && $0.region.expanded(5 / scale).contains(point) }) {
             return mask
         }
         return marks.first { $0.tool != .mask && $0.hit(point, tolerance: 6 / scale) }
@@ -307,7 +307,7 @@ final class EditorView: NSView, NSTextViewDelegate {
 
     private func resizableEdges(for mark: Mark, at point: CGPoint, alreadySelected: Bool) -> Edges {
         if mark.tool == .mask {
-            return .near(point, in: mark.box, radius: 5 / scale)
+            return .near(mark.region.level(point), in: mark.box, radius: 5 / scale)
         }
         let isBoxShape = mark.tool == .rectangle || mark.tool == .ellipse || (mark.tool == .mosaic && mark.path == nil)
         guard isBoxShape, alreadySelected else { return [] }
@@ -449,16 +449,14 @@ final class EditorView: NSView, NSTextViewDelegate {
         case .adjust(let mark, let anchor, let edges):
             guard let crop else { return }
             if edges.isEmpty {
-                let shifted = mark.box.offsetBy(dx: point.x - anchor.x, dy: point.y - anchor.y)
-                    .clampedOrigin(in: crop)
-                draft = mark.moved(by: CGSize(width: shifted.minX - mark.box.minX,
-                                             height: shifted.minY - mark.box.minY))
+                let bounds = mark.region.bounds
+                let shifted = bounds.offsetBy(dx: point.x - anchor.x, dy: point.y - anchor.y).clampedOrigin(in: crop)
+                draft = mark.moved(by: CGSize(width: shifted.minX - bounds.minX, height: shifted.minY - bounds.minY))
             } else {
-                let rect = edges.resized(mark.box, to: point, inside: crop)
-                guard !rect.isEmpty else { return }
+                let region = mark.region.resized(edges, to: point, inside: crop)
+                guard !region.rect.isEmpty else { return }
                 var resized = mark
-                resized.start = rect.origin
-                resized.end = CGPoint(x: rect.maxX, y: rect.maxY)
+                resized.region = region
                 draft = resized
             }
             if !hadDraft { syncCommittedMarks() }

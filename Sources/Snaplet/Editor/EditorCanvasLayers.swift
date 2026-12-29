@@ -312,7 +312,8 @@ final class EditorCanvasPipeline {
             draftShapeLayer.strokeColor = color
             draftShapeLayer.lineWidth = draft.style.width * scale
         case .mask:
-            draftShapeLayer.path = CGPath(rect: draft.box.integral, transform: &transform)
+            draftShapeLayer.path = draft.angle == 0 ? CGPath(rect: draft.box.integral, transform: &transform)
+                : draft.region.path.copy(using: &transform)
             draftShapeLayer.fillColor = color
             draftShapeLayer.strokeColor = nil
             draftShapeLayer.lineWidth = 0
@@ -384,8 +385,14 @@ final class EditorCanvasPipeline {
         }
 
         if let mark = selectedMark, let crop, codes.isEmpty {
-            let outline = viewRect(mark.paintBounds).expanded(2).intersection(viewRect(crop))
-            let path = CGPath(rect: outline, transform: nil)
+            let path: CGPath
+            if mark.angle == 0 {
+                path = CGPath(rect: viewRect(mark.paintBounds).expanded(2).intersection(viewRect(crop)), transform: nil)
+            } else {
+                var region = mark.region
+                region.rect = viewRect(region.rect)
+                path = region.expanded(2).path
+            }
             selectedHaloLayer.path = path
             selectedDashLayer.path = path
             selectedHaloLayer.isHidden = false

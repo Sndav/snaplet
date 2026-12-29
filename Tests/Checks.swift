@@ -326,11 +326,11 @@ func checkPatterns() throws {
         (.identity, "11010119900101001X"), (.card, "4111 1111 1111 1111")
     ]
     for (kind, example) in examples {
-        let matcher = try SensitiveMatcher(kinds: [kind])
+        let matcher = SensitiveMatcher(kinds: [kind])
         try expect(matcher.matches(in: "示例 \(example) 结束").count == 1, "Pattern \(kind.title)")
         try expect(matcher.matches(in: "￥ 129.00").isEmpty, "False price match \(kind.title)")
     }
-    let disabled = try SensitiveMatcher(kinds: [])
+    let disabled = SensitiveMatcher(kinds: [])
     try expect(disabled.matches(in: "snaplet@example.com").isEmpty, "Disabled detector")
     for payload in ["javascript:alert(1)", "file:///etc/hosts", "https://a@b.com", "text", "http:"] {
         try expect(CodeResult(rect: .zero, payload: payload).webURL == nil, "Non-web action")
@@ -504,7 +504,7 @@ func checkRecording() async throws {
 
 func checkRecognition() throws {
     let sample = try Sample.receipt()
-    let matches = try Recognition.masks(in: sample, kinds: [.email])
+    let matches = try Recognition.masks(in: sample, kinds: [.email]).content
     try expect(matches.count == 1 && matches.contains { $0.contains(CGPoint(x: 520, y: 360)) },
                "Email OCR / alignment: \(matches)")
     let masked = try Renderer(sample).flatten(sample.pixelBounds, marks: matches.map(Mark.mask))
@@ -535,7 +535,7 @@ func checkRecognition() throws {
                               marks: [], kinds: [])
     guard case .text(let price) = try priceOnly.run(.ocr) else { throw Failure("Cropped OCR") }
     try expect(price.contains("129") && !price.contains("@"), "OCR region isolation")
-    try expect(try Recognition.masks(in: masked, kinds: [.email]).isEmpty, "Rescan must see flattened image")
+    try expect(try Recognition.masks(in: masked, kinds: [.email]).all.isEmpty, "Rescan must see flattened image")
     let filter = CIFilter.qrCodeGenerator()
     let payload = "https://example.com/snaplet"
     filter.message = Data(payload.utf8)
@@ -555,8 +555,9 @@ func checkRecognition() throws {
     try expect(found.count == 2 && found.allSatisfy { $0.payload == payload }, "Multi-code scan: \(found.count)")
     let crop = CGRect(x: 560, y: 40, width: 520, height: 510)
     let work = ImageWork(image: image, crop: crop, marks: [], kinds: [.qr])
-    guard case .masks(let regions) = try work.run(.redact) else { throw Failure("QR mask response") }
-    try expect(regions.count == 1 && regions[0].minX >= 650, "Crop to image QR remap")
+    guard case .masks(let redaction) = try work.run(.redact) else { throw Failure("QR mask response") }
+    let regions = redaction.all
+    try expect(regions.count == 1 && regions[0].bounds.minX >= 650, "Crop to image QR remap")
     let output = try Renderer(image).flatten(crop, marks: regions.map(Mark.mask))
     try expect(try Recognition.codes(in: output).isEmpty, "Masked QR remains readable")
 }
@@ -595,7 +596,7 @@ func checkLongRecognition() throws {
         secrets.append(rect)
     }
     guard let image = context.makeImage() else { throw Failure("Long OCR fixture") }
-    let masks = try Recognition.masks(in: image, kinds: [.phone, .qr])
+    let masks = try Recognition.masks(in: image, kinds: [.phone, .qr]).all.map(\.bounds)
     let missed = secrets.filter { secret in !masks.contains { $0.contains(secret.insetBy(dx: 4, dy: 8)) } }
     try expect(missed.isEmpty && masks.count == secrets.count + 1, "Long redaction: \(masks.count), missed \(missed)")
     try expect(masks.contains { $0.insetBy(dx: -20, dy: -20).contains(codeRect.insetBy(dx: 32, dy: 32)) }, "Long QR mask")
@@ -966,7 +967,12 @@ struct Checks {
             try checkOptions()
             try checkGeometry()
             try await checkRecording()
-            async let long: Void = Task.detached { try checkLongRecognition() }.value
+            async let long: Void = Task.detached {
+                try checkLongRecognition()
+                try checkDenseScreen()
+                try checkTiltedText()
+                try checkWatermark()
+            }.value
             try await checkScrolling()
             try await long
             try checkPixels()
@@ -974,9 +980,12 @@ struct Checks {
             try await checkLivePhoto()
             try checkShortcuts()
             try checkPatterns()
+            try checkSensitiveText()
+            try checkSensitiveLayout()
             try checkRecognition()
             try await checkInterface()
-            print("PASS settings, geometry, recording, scrolling, render, history, PNG, metadata, Live Photo, input validation, OCR, QR, shortcuts and editor")
+            try await checkTiltedEditor()
+            print("PASS settings, geometry, recording, scrolling, render, history, PNG, metadata, Live Photo, input validation, OCR, tilted text, watermark, QR, shortcuts and editor")
         } catch {
             print("FAIL \(error.localizedDescription)")
             exit(1)

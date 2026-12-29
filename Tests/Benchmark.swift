@@ -73,7 +73,7 @@ enum Benchmark {
         }
         try measure("1340 × 660 / OCR + QR", count: 7) {
             let regions = try Recognition.masks(in: sample, kinds: Set(PrivacyKind.allCases))
-            try expect(!regions.isEmpty, "OCR")
+            try expect(!regions.all.isEmpty, "OCR")
         }
         let preferences = Preferences()
         let editor = EditorView(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
