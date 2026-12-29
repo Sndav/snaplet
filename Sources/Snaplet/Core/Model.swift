@@ -195,6 +195,13 @@ enum Tool: String, CaseIterable {
     }
 }
 
+/// How one-click redaction hides what it finds.
+enum RedactStyle: String, Codable, CaseIterable {
+    case mosaic, solid
+
+    var tool: Tool { self == .mosaic ? .mosaic : .mask }
+}
+
 struct Style: Equatable {
     static let palette = [0xFF3B30, 0xFF9500, 0xFFD34D, 0x34C759, 0x53E4F7, 0x245BE6, 0xFFFFFF, 0x15213B]
     var color = 0xFF3B30
@@ -222,7 +229,7 @@ struct Mark: Identifiable {
     var text = ""
     private(set) var path: CGMutablePath?
     var automatic = false
-    /// Only masks are turned, see `Region`.
+    /// Only blocks of one-click redaction are turned, see `Region`.
     private(set) var angle: CGFloat = 0
 
     init(_ tool: Tool, _ style: Style, at point: CGPoint) {
@@ -246,6 +253,18 @@ struct Mark: Identifiable {
         var mark = Mark(.mask, Style(), at: region.rect.origin)
         mark.region = region
         mark.automatic = true
+        return mark
+    }
+
+    /// A block of one-click redaction.
+    static func redaction(_ region: Region, style: RedactStyle) -> Mark {
+        guard style == .mosaic else { return mask(region) }
+        var mark = Mark(.mosaic, Style(), at: region.rect.origin)
+        mark.region = region
+        mark.automatic = true
+        // Blocks smaller than half a line show enough of large text to guess it
+        // from a list of candidates, in spite of the noise. These stay well above.
+        mark.style.pixelSize = max(12, (min(region.rect.width, region.rect.height) * 0.75).rounded(.up))
         return mark
     }
 

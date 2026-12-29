@@ -205,7 +205,7 @@ func checkLivePhoto() async throws {
 
     let movie: LiveMovieWriter
     do {
-        movie = try LiveMovieWriter(files: files, width: 320, height: 200, marks: shot.marks(forWidth: 320))
+        movie = try LiveMovieWriter(files: files, width: 320, height: 200, shot: shot)
     } catch let error as NSError where error.domain == AVFoundationErrorDomain
         && error.code == AVError.Code.encoderNotFound.rawValue {
         return // Virtual machines without a video encoder.
@@ -222,6 +222,16 @@ func checkLivePhoto() async throws {
             context.fill(CGRect(x: 250, y: 0, width: 20, height: 2 * index))
         }
         let frame = try movie.annotated(buffer)
+        if index % 40 == 0 {
+            // Text that moves under a mosaic must not show it a second time.
+            try LiveMovieWriter.draw(on: buffer) { context in
+                context.setFillColor(NSColor.blue.cgColor)
+                context.fill(CGRect(x: 0, y: 0, width: 160, height: 200))
+            }
+            let moved = try LiveMovieWriter.draw(on: try movie.annotated(buffer), readOnly: true) { $0.makeImage() }
+            guard let moved else { throw Failure("Live frame") }
+            try expect(try color(moved, x: 40, y: 30) == color(still, x: 40, y: 30) && color(moved, x: 90, y: 20).redComponent < 0.1, "Mosaic follows the movie")
+        }
         while try !movie.append(frame, at: index) { try await Task.sleep(for: .milliseconds(2)) }
     }
     try await movie.finish()
@@ -558,8 +568,11 @@ func checkRecognition() throws {
     guard case .masks(let redaction) = try work.run(.redact) else { throw Failure("QR mask response") }
     let regions = redaction.all
     try expect(regions.count == 1 && regions[0].bounds.minX >= 650, "Crop to image QR remap")
-    let output = try Renderer(image).flatten(crop, marks: regions.map(Mark.mask))
-    try expect(try Recognition.codes(in: output).isEmpty, "Masked QR remains readable")
+    for style in RedactStyle.allCases {
+        let output = try Renderer(image).flatten(crop, marks: regions.map { .redaction($0, style: style) })
+        try writeImage(output, "QR-\(style)")
+        try expect(try Recognition.codes(in: output).isEmpty, "QR remains readable: \(style)")
+    }
 }
 
 // Vision finds nothing in a very tall picture, so long images are read in
@@ -925,8 +938,9 @@ func checkScreenGestures(panel: NSPanel, preferences: Preferences) throws {
     try expect(live?.rect == recordedRect && live?.shot.image.width == 800 && live?.shot.image.height == 500,
                "Live Photo region \(String(describing: live?.rect))")
     try expect(live?.shot.marks.first?.box == CGRect(x: 100, y: 100, width: 50, height: 30), "Live Photo keeps annotations")
-    let toolbar = NSHostingView(rootView: EditorToolbar(box: editor.box, preferences: preferences, wraps: false, canRecord: true))
-    try expect(toolbar.fittingSize.width <= EditorToolbar.rowWidth - 16, "Toolbar fits before it wraps: \(toolbar.fittingSize.width)")
+    let toolbar = NSHostingView(rootView: EditorToolbar(box: editor.box, preferences: preferences, width: 750, canRecord: true))
+    let expected = ToolbarLayout.width(of: preferences.options.toolbar.rows(canRecord: true, width: 750)[0])
+    try expect(toolbar.fittingSize.width == expected && toolbar.fittingSize.height == 44, "Toolbar in one row: \(toolbar.fittingSize), \(expected)")
     scrolledRect = nil
     editor.crop = CGRect(x: 100, y: 100, width: 600, height: 120)
     editor.act(.scroll)
@@ -983,9 +997,13 @@ struct Checks {
             try checkSensitiveText()
             try checkSensitiveLayout()
             try checkRecognition()
+            try checkMosaicRedaction()
             try await checkInterface()
             try await checkTiltedEditor()
-            print("PASS settings, geometry, recording, scrolling, render, history, PNG, metadata, Live Photo, input validation, OCR, tilted text, watermark, QR, shortcuts and editor")
+            try checkToolbarLayout()
+            try await checkToolbarCustomizer()
+            try await checkRedactStyle()
+            print("PASS settings, geometry, recording, scrolling, render, history, PNG, metadata, Live Photo, input validation, OCR, tilted text, watermark, mosaic, QR, shortcuts, toolbar and editor")
         } catch {
             print("FAIL \(error.localizedDescription)")
             exit(1)

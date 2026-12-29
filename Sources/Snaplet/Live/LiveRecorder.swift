@@ -27,8 +27,7 @@ final class LiveRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         self.includeCursor = includeCursor
         self.onProgress = onProgress
         size = RecordingGeometry.outputPixelSize(for: sourceRect, backingScale: scale, codec: .h264)
-        movie = try LiveMovieWriter(files: files, width: size.width, height: size.height,
-                                    marks: shot.marks(forWidth: size.width))
+        movie = try LiveMovieWriter(files: files, width: size.width, height: size.height, shot: shot)
         super.init()
     }
 

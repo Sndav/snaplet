@@ -6,7 +6,7 @@ import SwiftUI
 final class ScrollCaptureController {
     /// Smaller regions hold too little content to follow.
     static let minimumSide: CGFloat = 80
-    static let symbol = "arrow.up.and.down.text.horizontal"
+    nonisolated static let symbol = "arrow.up.and.down.text.horizontal"
 
     private let preferences: Preferences
     private(set) var isBusy = false

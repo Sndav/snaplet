@@ -24,6 +24,16 @@ struct LiveShot: @unchecked Sendable {
         let factor = CGFloat(width) / CGFloat(image.width)
         return factor == 1 ? marks : marks.map { $0.scaled(by: factor) }
     }
+
+    /// The still image without annotations in the size of the movie.
+    func cover(width: Int, height: Int) throws -> CGImage {
+        guard width != image.width || height != image.height else { return image }
+        let context = try Renderer.bitmap(width: width, height: height)
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let result = context.makeImage() else { throw PictureError.allocation }
+        return result
+    }
 }
 
 /// A Live Photo is a still image and a short movie that carry the same identifier.
@@ -113,13 +123,15 @@ final class LiveMovieWriter: @unchecked Sendable {
     private let frames: AVAssetWriterInputPixelBufferAdaptor
     private let timing: AVAssetWriterInput
     private let marks: [Mark]
+    private let cover: CGImage
     private let width: Int
     private let height: Int
 
-    init(files: LivePhotoFiles, width: Int, height: Int, marks: [Mark]) throws {
+    init(files: LivePhotoFiles, width: Int, height: Int, shot: LiveShot) throws {
         self.width = width
         self.height = height
-        self.marks = marks
+        marks = shot.marks(forWidth: width)
+        cover = try shot.cover(width: width, height: height)
         writer = try AVAssetWriter(outputURL: files.movie, fileType: .mov)
         video = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,
@@ -187,7 +199,9 @@ final class LiveMovieWriter: @unchecked Sendable {
         guard !marks.isEmpty else { return frame }
         // makeImage copies, because the context does not own the frame's memory.
         guard let source = try Self.draw(on: frame, readOnly: true, { $0.makeImage() }) else { throw PictureError.allocation }
-        let flat = try Renderer(source).flatten(source.pixelBounds, marks: marks)
+        // Every mosaic keeps the colors of the still image. Following text that moves below
+        // would show it once per frame, and comparing the frames would cancel the noise.
+        let flat = try Renderer(source, mosaicSource: cover).flatten(source.pixelBounds, marks: marks)
         var buffer: CVPixelBuffer?
         guard let pool = frames.pixelBufferPool,
               CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess, let buffer else {

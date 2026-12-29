@@ -1,7 +1,7 @@
 import SwiftUI
 import ServiceManagement
 
-/// All 8 settings panes rendered inside SettingsView's detail area.
+/// All settings panes rendered inside SettingsView's detail area.
 struct SettingsPages: View {
     @ObservedObject var preferences: Preferences
     let page: SettingsPage
@@ -17,6 +17,7 @@ struct SettingsPages: View {
             switch page {
             case .general: general
             case .capture: capture
+            case .toolbar: toolbar
             case .record: record
             case .pin: pins
             case .ocr: ocr
@@ -203,6 +204,31 @@ struct SettingsPages: View {
         .onAppear { screenAccess = CGPreflightScreenCaptureAccess() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             screenAccess = CGPreflightScreenCaptureAccess()
+        }
+    }
+
+    // MARK: - Toolbar
+
+    private var toolbar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(L10n.Settings.sectionToolbarShown)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(L10n.Settings.toolbarReset) { preferences.options.toolbar = ToolbarLayout() }
+                    .buttonStyle(.link)
+                    .font(.system(size: 11.5))
+                    .disabled(preferences.options.toolbar == ToolbarLayout())
+            }
+            .padding(.horizontal, 12)
+            ToolbarCustomizer(layout: $preferences.options.toolbar, width: 451)
+            Text(L10n.Settings.toolbarNote)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
+                .padding(.top, 6)
         }
     }
 
@@ -487,6 +513,19 @@ struct SettingsPages: View {
 
     private var privacy: some View {
         VStack(alignment: .leading, spacing: 14) {
+            SettingsCard(title: L10n.Settings.sectionRedactStyle) {
+                let mosaic = preferences.options.redactStyle == .mosaic
+                SettingsRow(title: L10n.Settings.redactStyle,
+                            subtitle: mosaic ? L10n.Settings.redactMosaicSub : L10n.Settings.redactSolidSub) {
+                    Picker("", selection: $preferences.options.redactStyle) {
+                        Text(L10n.Settings.redactMosaic).tag(RedactStyle.mosaic)
+                        Text(L10n.Settings.redactSolid).tag(RedactStyle.solid)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+
             SettingsCard(title: L10n.Settings.sectionPrivacy) {
                 ForEach(PrivacyKind.allCases, id: \.self) { kind in
                     if kind != .phone { SettingsDivider() }

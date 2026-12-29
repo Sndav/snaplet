@@ -320,9 +320,12 @@ extension CGImage {
 final class Renderer {
     private static let sRGBSpace = CGColorSpace(name: CGColorSpace.sRGB)!
     let image: CGImage
+    /// Where mosaics take their colors from. Has the size of the image.
+    private let mosaicSource: CGImage
 
-    init(_ image: CGImage) {
+    init(_ image: CGImage, mosaicSource: CGImage? = nil) {
         self.image = image
+        self.mosaicSource = mosaicSource ?? image
     }
 
     static func bitmap(width: Int, height: Int) throws -> CGContext {
@@ -468,7 +471,8 @@ final class Renderer {
     /// Combines per-mark random grid phase, cross-block spatial diffusion, stochastic neighbor
     /// mixing, coarse quantization, and deterministic cryptographic per-block noise (seeded by
     /// `mark.id` so tiles never flicker during drag and match between preview and export).
-    private func localMosaic(for area: CGRect, block: Int, seedID: UUID) -> (CGImage, CGRect)? {
+    /// With `grained`, every block is split into smaller cells for the look of a finer mosaic.
+    private func localMosaic(for area: CGRect, block: Int, seedID: UUID, grained: Bool) -> (CGImage, CGRect)? {
         let full = image.pixelBounds
         let b = CGFloat(block)
         let (seed0, seed1) = Self.uuidSeeds(seedID)
@@ -492,7 +496,7 @@ final class Renderer {
             width: max(1, min(full.maxX, gridMaxX) - max(full.minX, gridMinX)),
             height: max(1, min(full.maxY, gridMaxY) - max(full.minY, gridMinY))
         ).integral.intersection(full)
-        guard !clamped.isEmpty, let slice = image.cropping(to: clamped) else { return nil }
+        guard !clamped.isEmpty, let slice = mosaicSource.cropping(to: clamped) else { return nil }
 
         let cols = max(1, gxEnd - gxStart)
         let rows = max(1, gyEnd - gyStart)
@@ -525,10 +529,30 @@ final class Renderer {
                 )
             }
             guard let texture = context.makeImage() else { return nil }
-            return (texture, gridRect)
+            return (grained ? try Self.grained(texture, seed: seed0 ^ seed1.byteSwapped) : texture, gridRect)
         } catch {
             return nil
         }
+    }
+
+    /// Splits every block into 3 × 3 cells of random strength, darker on a light ground and lighter
+    /// on a dark one. The cells depend on nothing but the finished blocks and the mark's random
+    /// seed, so they tell no more about the original than the blocks do.
+    private static func grained(_ blocks: CGImage, seed: UInt64) throws -> CGImage {
+        let context = try bitmap(width: blocks.width * 3, height: blocks.height * 3)
+        context.interpolationQuality = .low
+        context.draw(blocks, in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
+        guard let data = context.data?.assumingMemoryBound(to: UInt8.self) else { throw PictureError.allocation }
+        for y in 0..<context.height {
+            for x in 0..<context.width {
+                let cell = data + y * context.bytesPerRow + x * 4
+                let strength = 6 + Int(mix64(seed ^ mix64(UInt64(x) << 32 | UInt64(y))) % 52)
+                let change = cell[1] >= 128 ? -strength : strength
+                for channel in 0..<3 { cell[channel] = UInt8(min(255, max(0, Int(cell[channel]) + change))) }
+            }
+        }
+        guard let result = context.makeImage() else { throw PictureError.allocation }
+        return result
     }
 
     private static func uuidSeeds(_ id: UUID) -> (UInt64, UInt64) {
@@ -724,11 +748,16 @@ final class Renderer {
                 context.addPath(path)
                 context.replacePathWithStrokedPath()
                 context.clip()
+            } else if mark.angle != 0 {
+                // Smooth edges would let the original shine through.
+                context.setShouldAntialias(false)
+                context.addPath(mark.region.path)
+                context.clip()
             } else {
                 context.clip(to: mark.box.integral)
             }
             let block = max(4, Int(style.pixelSize))
-            if let (texture, drawRect) = localMosaic(for: mark.paintBounds, block: block, seedID: mark.id) {
+            if let (texture, drawRect) = localMosaic(for: mark.paintBounds, block: block, seedID: mark.id, grained: mark.automatic) {
                 context.interpolationQuality = .none
                 drawImage(texture, in: context, bounds: drawRect)
             } else {

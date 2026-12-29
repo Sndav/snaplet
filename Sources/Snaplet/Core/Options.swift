@@ -136,6 +136,8 @@ struct Options: Codable, Equatable {
     var showSize = true
     var usePoints = false
     var showPosition = false
+    var redactStyle = RedactStyle.mosaic
+    var toolbar = ToolbarLayout()
 
     init() {}
 
@@ -159,6 +161,8 @@ struct Options: Codable, Equatable {
         showSize = try container.decodeIfPresent(Bool.self, forKey: .showSize) ?? true
         usePoints = try container.decodeIfPresent(Bool.self, forKey: .usePoints) ?? false
         showPosition = try container.decodeIfPresent(Bool.self, forKey: .showPosition) ?? false
+        redactStyle = try container.decodeIfPresent(RedactStyle.self, forKey: .redactStyle) ?? .mosaic
+        toolbar = try container.decodeIfPresent(ToolbarLayout.self, forKey: .toolbar) ?? ToolbarLayout()
     }
 
     mutating func validate() {

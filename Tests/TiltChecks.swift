@@ -8,7 +8,7 @@ private struct Label {
 }
 
 /// Draws with the origin at the top left.
-private func picture(_ width: Int, _ height: Int, fill: Int = 0xFFFFFF, _ draw: (CGContext) throws -> Void) throws -> CGImage {
+func picture(_ width: Int, _ height: Int, fill: Int = 0xFFFFFF, _ draw: (CGContext) throws -> Void) throws -> CGImage {
     let context = try Renderer.bitmap(width: width, height: height)
     context.setFillColor(NSColor(rgb: fill).cgColor)
     context.fill(CGRect(x: 0, y: 0, width: width, height: height))
@@ -22,7 +22,7 @@ private func picture(_ width: Int, _ height: Int, fill: Int = 0xFFFFFF, _ draw: 
     return image
 }
 
-private func write(_ text: String, at point: CGPoint, size: CGFloat = 26, color: Int = 0x1D1D1F, alpha: CGFloat = 1) -> CGRect {
+func write(_ text: String, at point: CGPoint, size: CGFloat = 26, color: Int = 0x1D1D1F, alpha: CGFloat = 1) -> CGRect {
     let string = NSAttributedString(string: text, attributes: [
         .font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor(rgb: color).withAlphaComponent(alpha)
     ])
@@ -89,7 +89,7 @@ func checkTiltedText() throws {
         let found = try Recognition.masks(in: tilted, kinds: kinds)
         try check("Tilted \(degrees)°", labels, found.content, place)
         try expect(found.watermark.isEmpty, "Tilted \(degrees)° has no watermark")
-        let masked = try Renderer(tilted).flatten(tilted.pixelBounds, marks: found.content.map(Mark.mask))
+        let masked = try Renderer(tilted).flatten(tilted.pixelBounds, marks: found.content.map { .redaction($0, style: .mosaic) })
         try expect(try Recognition.codes(in: masked).isEmpty, "Tilted \(degrees)° QR remains readable")
         if degrees == 9 { try writeImage(masked, "Tilted") }
     }
@@ -163,7 +163,7 @@ func checkWatermark() throws {
         // The watermark crosses some labels, so only the numbers have to be found.
         if !dark { try check(mark, sample.labels.filter { $0.isSecret && $0.text != "张晓明" }, found.all) { $0 } }
         if alpha == 0.08 {
-            try writeImage(try Renderer(sample.image).flatten(bounds, marks: found.all.map(Mark.mask)), "Watermark")
+            try writeImage(try Renderer(sample.image).flatten(bounds, marks: found.all.map { .redaction($0, style: .mosaic) }), "Watermark")
             try expect(try Recognition.masks(in: sample.image, kinds: kinds.subtracting([.watermark])).watermark.isEmpty, "Watermark switched off")
             let only = try Recognition.masks(in: sample.image, kinds: [.watermark])
             try expect(only.content.isEmpty && only.watermark.count >= sample.copies.count - 4, "Watermark only: \(only.watermark.count)")

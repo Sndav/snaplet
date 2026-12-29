@@ -77,6 +77,7 @@ enum L10n {
         static var closeTip: String { localized("退出  Esc", "Close  Esc") }
         static var done: String { localized("完成", "Done") }
         static var doneTip: String { localized("复制并完成  ↩", "Copy & Done  ↩") }
+        static var divider: String { localized("分隔线", "Divider") }
         static var stroke: String { localized("仅描边", "Stroke") }
         static var fill: String { localized("实心填充", "Fill") }
         static var customColor: String { localized("自定义颜色", "Custom Color") }
@@ -226,6 +227,7 @@ enum L10n {
     enum Settings {
         static var pageGeneral: String { localized("通用", "General") }
         static var pageCapture: String { localized("截图", "Capture") }
+        static var pageToolbar: String { localized("工具条", "Toolbar") }
         static var pageRecord: String { localized("录屏", "Record") }
         static var pagePin: String { localized("贴图", "Pins") }
         static var pageOCR: String { "OCR" }
@@ -272,6 +274,19 @@ enum L10n {
         static var detectWindowsSub: String { localized("单击即可直接选中当前窗口", "Click once to capture the hovered window") }
         static var showCursor: String { localized("包含鼠标指针", "Include Mouse Pointer") }
         static var dimming: String { localized("选区外压暗", "Backdrop Dimming") }
+
+        static var sectionToolbarShown: String { localized("显示在工具条", "In the Toolbar") }
+        static var sectionToolbarHidden: String { localized("已隐藏", "Hidden") }
+        static var toolbarHiddenHint: String { localized("把不需要的按钮拖到这里", "Drag buttons here to hide them") }
+        static var toolbarNote: String {
+            localized("拖动调整顺序，点击可隐藏或放回。隐藏后仍可使用快捷键或右键菜单。长截图、LIVE 图和录制只在截取屏幕时出现。",
+                      "Drag to rearrange. Click to hide or restore. Hidden features keep their shortcuts or context menu. Long Screenshot, Live Photo and Record appear only when capturing the screen.")
+        }
+        static var toolbarReset: String { localized("恢复默认", "Restore Defaults") }
+        static var toolbarShownValue: String { localized("已显示", "Shown") }
+        static var toolbarHiddenValue: String { localized("已隐藏", "Hidden") }
+        static var toolbarMoveLeft: String { localized("前移", "Move Left") }
+        static var toolbarMoveRight: String { localized("后移", "Move Right") }
 
         static var sectionRecordQuality: String { localized("视频质量", "Video Quality") }
         static var recordFPS: String { localized("录制帧率", "Frame Rate") }
@@ -330,6 +345,12 @@ enum L10n {
         }
 
         static var sectionPrivacy: String { localized("一键打码检测类型", "Smart Redact Detection") }
+        static var sectionRedactStyle: String { localized("遮挡方式", "Redaction Style") }
+        static var redactStyle: String { localized("一键打码使用", "Smart Redact Uses") }
+        static var redactMosaic: String { localized("马赛克", "Mosaic") }
+        static var redactSolid: String { localized("实色块", "Solid Block") }
+        static var redactMosaicSub: String { localized("加入随机噪点，颗粒随文字大小自动调整", "Adds random noise. The block size follows the text.") }
+        static var redactSolidSub: String { localized("完全不透明，不留下任何原图颜色", "Fully opaque. Keeps no color of the original.") }
         static var privacyNote: String {
             localized("识别全程由本机 Vision 引擎完成，不上传任何图像。分享前请复核遮挡区域。",
                       "All detection runs locally via Apple Vision with zero uploads. Always review before sharing.")

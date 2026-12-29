@@ -6,7 +6,7 @@ import SwiftUI
 /// next three seconds of the same region are the movie.
 @MainActor
 final class LiveCaptureController {
-    static let symbol = "livephoto"
+    nonisolated static let symbol = "livephoto"
 
     private let preferences: Preferences
     private(set) var isBusy = false

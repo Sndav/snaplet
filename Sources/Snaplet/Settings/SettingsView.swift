@@ -1,12 +1,13 @@
 import SwiftUI
 
 enum SettingsPage: CaseIterable {
-    case general, capture, record, pin, ocr, measure, keys, privacy, about
+    case general, capture, toolbar, record, pin, ocr, measure, keys, privacy, about
 
     var title: String {
         switch self {
         case .general: return L10n.Settings.pageGeneral
         case .capture: return L10n.Settings.pageCapture
+        case .toolbar: return L10n.Settings.pageToolbar
         case .record: return L10n.Settings.pageRecord
         case .pin: return L10n.Settings.pagePin
         case .ocr: return L10n.Settings.pageOCR
@@ -21,6 +22,7 @@ enum SettingsPage: CaseIterable {
         switch self {
         case .general: return "gearshape.fill"
         case .capture: return "viewfinder"
+        case .toolbar: return "slider.horizontal.3"
         case .record: return "record.circle.fill"
         case .pin: return "pin.fill"
         case .ocr: return "text.viewfinder"
@@ -35,6 +37,7 @@ enum SettingsPage: CaseIterable {
         switch self {
         case .general: return Color(nsColor: NSColor(rgb: 0x6E7781))
         case .capture: return Color.snapBlue
+        case .toolbar: return Color(nsColor: NSColor(rgb: 0x14B8A6))
         case .record: return Color(nsColor: NSColor(rgb: 0xFF3B30))
         case .pin: return Color(nsColor: NSColor(rgb: 0xF59E0B))
         case .ocr: return Color(nsColor: NSColor(rgb: 0x5856D6))
@@ -155,12 +158,17 @@ struct SettingsView: View {
                     .padding(.bottom, 14)
                 }
 
-                ScrollView(.vertical, showsIndicators: false) {
-                    SettingsPages(preferences: preferences, page: page, sample: sample)
-                        .padding(.horizontal, 26)
-                        .padding(.top, page == .about ? 46 : 4)
-                        .padding(.bottom, 24)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                let content = SettingsPages(preferences: preferences, page: page, sample: sample)
+                    .padding(.horizontal, 26)
+                    .padding(.top, page == .about ? 46 : 4)
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if page == .toolbar {
+                    // Fits without scrolling, which would compete with dragging the buttons.
+                    content
+                    Spacer(minLength: 0)
+                } else {
+                    ScrollView(.vertical, showsIndicators: false) { content }
                 }
             }
         }

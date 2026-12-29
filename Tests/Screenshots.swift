@@ -12,6 +12,8 @@ enum Screenshots {
         app.applicationIconImage = NSImage(contentsOfFile: "design/Snaplet.png")
         let preferences = Preferences()
         preferences.options.language = .chinese
+        preferences.options.toolbar = ToolbarLayout()
+        preferences.options.redactStyle = .mosaic
         DisplayLanguage.chinese.activate()
 
         let panel = KeyPanel(contentRect: CGRect(x: 0, y: 0, width: 1080, height: 700),
@@ -209,5 +211,11 @@ enum Screenshots {
 
         try renderSettings(page: .general, dark: true, name: "settings-general")
         try renderSettings(page: .keys, dark: false, name: "settings-shortcuts")
+        // Two hidden buttons and one-click redaction in front.
+        preferences.options.toolbar.hide(.ellipse)
+        preferences.options.toolbar.hide(.pen)
+        preferences.options.toolbar.show(.redact, at: 0)
+        try renderSettings(page: .toolbar, dark: false, name: "settings-toolbar")
+        preferences.options.toolbar = ToolbarLayout()
     }
 }

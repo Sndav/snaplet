@@ -306,7 +306,7 @@ final class EditorView: NSView, NSTextViewDelegate {
     }
 
     private func resizableEdges(for mark: Mark, at point: CGPoint, alreadySelected: Bool) -> Edges {
-        if mark.tool == .mask {
+        if mark.tool == .mask || mark.automatic {
             return .near(mark.region.level(point), in: mark.box, radius: 5 / scale)
         }
         let isBoxShape = mark.tool == .rectangle || mark.tool == .ellipse || (mark.tool == .mosaic && mark.path == nil)

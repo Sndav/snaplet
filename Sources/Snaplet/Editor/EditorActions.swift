@@ -226,18 +226,19 @@ extension EditorView {
                 }
             }
         case .masks(let areas):
+            let style = preferences.options.redactStyle
             if areas.all.isEmpty {
                 message(L10n.Status.noSensitiveMatches)
             } else {
                 // Watermark blocks may cover content. As a step of their own they
                 // can be undone while everything else stays hidden.
                 for part in [areas.content, areas.watermark] where !part.isEmpty {
-                    history.commit(history.marks + part.map(Mark.mask))
+                    history.commit(history.marks + part.map { Mark.redaction($0, style: style) })
                 }
                 message(areas.watermark.isEmpty ? L10n.Status.redactedCount(areas.content.count)
                     : L10n.Status.redactedWatermark(areas.content.count, copies: areas.watermark.count))
             }
-            choose(.mask)
+            choose(style.tool)
         case .text(let result):
             if result.isEmpty {
                 message(L10n.Status.noTextFound)

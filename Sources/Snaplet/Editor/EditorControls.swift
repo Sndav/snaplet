@@ -16,11 +16,14 @@ extension EditorView {
         return host
     }
 
+    private func makeToolbar() -> EditorToolbar {
+        EditorToolbar(box: box, preferences: preferences, width: bounds.width - 20, canRecord: canRecord)
+    }
+
     func prewarmToolbar() {
         Task { @MainActor [weak self] in
             guard let self, self.controls == nil else { return }
-            let bar = self.mount(EditorToolbar(box: self.box, preferences: self.preferences,
-                                               wraps: self.bounds.width < EditorToolbar.rowWidth, canRecord: self.canRecord))
+            let bar = self.mount(self.makeToolbar())
             bar.isHidden = true
             self.controls = bar
         }
@@ -86,8 +89,7 @@ extension EditorView {
         if box.canUndo != history.canUndo { box.canUndo = history.canUndo }
         if box.canRedo != history.canRedo { box.canRedo = history.canRedo }
         if controls == nil {
-            controls = mount(EditorToolbar(box: box, preferences: preferences,
-                                           wraps: bounds.width < EditorToolbar.rowWidth, canRecord: canRecord))
+            controls = mount(makeToolbar())
         }
         guard let controls else { return }
         controls.isHidden = false

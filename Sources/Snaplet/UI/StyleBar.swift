@@ -10,9 +10,11 @@ struct StyleBar: View {
             if let tool = box.styleTool {
                 switch tool {
                 case .mask:
-                    maskControls
+                    redactControls
                 case .mosaic:
                     mosaicControls
+                    divider
+                    redactControls
                 case .text:
                     colorPicker
                     divider
@@ -243,7 +245,7 @@ struct StyleBar: View {
         }
     }
 
-    private var maskControls: some View {
+    private var redactControls: some View {
         HStack(spacing: 6) {
             GlassToolbarButton(
                 accentHover: true,
