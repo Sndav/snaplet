@@ -68,15 +68,19 @@ struct LivePhotoFiles: Sendable {
     /// Returns nil when the system does not accept the two files as a pair.
     @MainActor
     func load() async -> PHLivePhoto? {
-        await withCheckedContinuation { continuation in
+        // The photo stays on the main actor: the macOS 15 SDK does not mark it Sendable.
+        var loaded: PHLivePhoto?
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             var isWaiting = true
             PHLivePhoto.request(withResourceFileURLs: [still, movie], placeholderImage: nil,
                                 targetSize: .zero, contentMode: .aspectFit) { photo, info in
                 guard isWaiting, info[PHLivePhotoInfoIsDegradedKey] as? Bool != true else { return }
                 isWaiting = false
-                continuation.resume(returning: photo)
+                loaded = photo
+                continuation.resume()
             }
         }
+        return loaded
     }
 
     /// PhotoKit runs the change block on its own queue, so this must stay off the main actor.
